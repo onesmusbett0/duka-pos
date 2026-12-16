@@ -1,7 +1,0 @@
-allowBuilds:
-  esbuild: false
-minimumReleaseAgeExclude:
-  - framer-motion@15.0.3
-  - lucide-react@1.93.0
-  - motion-dom@15.0.3
-  - motion@15.0.3

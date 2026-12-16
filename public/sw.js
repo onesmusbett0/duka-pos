@@ -1,6 +1,6 @@
 // The shop's data already lives in IndexedDB; this just keeps the till
 // itself available when the internet isn't.
-const CACHE = "duka-v2";
+const CACHE = "duka-v3";
 self.addEventListener("install", (e) => {
   e.waitUntil(
     caches
@@ -19,6 +19,13 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
+  const url = new URL(e.request.url);
+
+  // Never let the cache near the sync API. A stale pull would tell the till the
+  // shop has no new sales, and a stale push response would be worse. Offline
+  // sync has its own queue in IndexedDB; it does not need HTTP caching.
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+
   e.respondWith(
     fetch(e.request)
       .then((res) => {
