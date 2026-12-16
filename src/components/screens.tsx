@@ -153,8 +153,8 @@ export function Sell({ ctx }: { ctx: AppCtx }) {
                       onClick={(e) => ctx.addToSale(p, e.currentTarget.querySelector("[data-thumb]") as HTMLElement)}
                       className="group text-left" aria-label={`Add ${p.name}, ${kes(p.price)}`}>
                       <span data-thumb className="relative block overflow-hidden rounded-xl border border-line bg-surface transition-colors group-hover:border-line-strong">
-                        <Thumb product={p} className={`aspect-square w-full text-[16px] ${p.stock === 0 ? "opacity-45" : ""}`} />
-                        {p.stock === 0 && <span className="absolute bottom-2 left-2 rounded-md bg-paper px-2 py-0.5 text-[12px] font-semibold text-danger">Out of stock</span>}
+                        <Thumb product={p} className={`aspect-square w-full text-[16px] ${p.stock <= 0 ? "opacity-45" : ""}`} />
+                        {p.stock <= 0 && <span className="absolute bottom-2 left-2 rounded-md bg-paper px-2 py-0.5 text-[12px] font-semibold text-danger">{stockLabel(p).text}</span>}
                       </span>
                       <span className="mt-2.5 block h-10 text-[15px] font-medium leading-5">{p.name}</span>
                       <span className="mt-0.5 flex items-baseline justify-between gap-2">
@@ -176,7 +176,7 @@ export function Sell({ ctx }: { ctx: AppCtx }) {
                         <span className="block truncate font-medium">{p.name}</span>
                         <span className="block font-mono text-[12px] text-muted">{p.barcode}</span>
                       </span>
-                      {p.stock <= p.lowAt && <span className={`text-sm font-medium ${p.stock ? "text-warning" : "text-danger"}`}>{p.stock ? `${p.stock} left` : "Out of stock"}</span>}
+                      {p.stock <= p.lowAt && <span className={`text-sm font-medium ${stockLabel(p).cls}`}>{stockLabel(p).text}</span>}
                       <span className="money w-24 text-right">{kes(p.price)}</span>
                       <Plus size={18} className="text-muted" />
                     </button>

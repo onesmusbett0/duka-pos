@@ -85,10 +85,11 @@ const TILE_TONES = [
 
 /**
  * A product picture, in order of preference: the owner's own photo (a blob
- * from IndexedDB), the seeded photography, then a soft letter tile. There's
+ * from IndexedDB), a photo taken on the other till (shown from storage until it
+ * is cached locally), the seeded photography, then a soft letter tile. There's
  * never a broken-image icon.
  */
-export function Thumb({ product, className = "" }: { product: Pick<Product, "name" | "imageSheet" | "imageIndex" | "imageBlob">; className?: string }) {
+export function Thumb({ product, className = "" }: { product: Pick<Product, "name" | "imageSheet" | "imageIndex" | "imageBlob" | "photoUrl">; className?: string }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!product.imageBlob) { setUrl(null); return; }
@@ -98,6 +99,7 @@ export function Thumb({ product, className = "" }: { product: Pick<Product, "nam
   }, [product.imageBlob]);
 
   if (url) return <img src={url} alt="" className={`object-cover ${className}`} />;
+  if (product.photoUrl) return <img src={product.photoUrl} alt="" className={`object-cover ${className}`} />;
   if (product.imageSheet) {
     const i = product.imageIndex ?? 0;
     return (
@@ -190,8 +192,16 @@ export function PageHead({ title, helper, action }: { title: string; helper?: st
   );
 }
 
+/**
+ * How a shelf count reads.
+ *
+ * A count below zero is not a bug to hide: it means both tills sold the same
+ * packet while they were apart, and the number is exactly how many short the
+ * shelf is. Saying so is more useful than rounding it up to "out of stock".
+ */
 export const stockLabel = (p: Product) =>
-  p.stock === 0 ? { text: "Out of stock", cls: "text-danger" }
+  p.stock < 0 ? { text: `${-p.stock} short`, cls: "text-danger" }
+  : p.stock === 0 ? { text: "Out of stock", cls: "text-danger" }
   : p.stock <= p.lowAt ? { text: `${p.stock} left`, cls: "text-warning" }
   : { text: `${p.stock} in stock`, cls: "text-muted" };
 

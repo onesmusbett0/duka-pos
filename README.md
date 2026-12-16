@@ -72,6 +72,36 @@ Settings → Backup still exports the whole shop as JSON, imports it again, and
 nudges gently when the last backup is over a week old. A service worker keeps
 the till itself available offline, and deliberately never caches `/api/`.
 
+## Two tills, one shop
+
+None of the above changes when a second counter joins. `src/lib/sync/engine.ts`
+is the whole client half, and it sits behind the same repository interfaces:
+
+- every local write stamps the row with `clientAt` and drops a note in an
+  `outbox` table, keyed `table:id` so editing one product twice leaves one note;
+- a removal writes a tombstone, because a row that never arrived looks exactly
+  like a row that was deleted;
+- syncing drains the outbox upwards, then pulls everything numbered above the
+  stored cursor downwards, and pages until it has caught up;
+- an incoming row is skipped when the local copy is newer. The only exception is
+  joining an existing shop, which asks for the shop's data to win instead.
+
+Settings are shared by field, not by row: the shop name, KRA PIN, VAT switch and
+receipt line travel, while the printer, paper width, theme, beep and this till's
+own name stay put. The passcode hash and salt are stripped before anything is
+sent, so a stolen database dump cannot be attacked offline for a six-digit code.
+Product photos upload straight to Blob and only their URL and hash travel; each
+till then caches the picture locally, so browsing the shelves still works with no
+internet. Pairing lives in Settings → Two tills, and the sidebar says whether
+this till is in step, offline, or waiting to share.
+
+**Selling the last packet on both counters** is the one case a connection cannot
+settle - refusing the second sale is impossible when the till is offline. So the
+count is allowed to go below zero, and reads as "1 short" rather than being
+hidden by a clamp. Both sales exist in `stock_movements`, so the story is
+auditable, and counting the shelf and setting the count puts the two tills back
+in agreement.
+
 ## Hardware
 
 - **Barcode scanners.** Most scanners are keyboards in disguise, so
@@ -83,9 +113,9 @@ the till itself available offline, and deliberately never caches `/api/`.
   "Test your scanner", which shows what arrived, how fast, and what it meant.
 - **Camera.** `getUserMedia` plus the native `BarcodeDetector`, feature-
   detected, decoding every 130ms with 1.5s de-duplication, torch and camera
-  switching where the device allows. Browsers without the detector get a
-  plain explanation and manual entry rather than a dead button; the ZXing
-  polyfill can slot in behind the same dialog. Tracks always stop on close.
+  switching where the device allows. Chrome on Windows has no detector, so the
+  same dialog falls back to `@zxing/library`, imported through its deep module
+  paths so only the decoders in use are bundled. Tracks always stop on close.
 - **Receipts.** One `ReceiptPrinter` interface, three paths: browser print
   with 58mm/80mm `@page` styles (always available), and ESC/POS bytes over
   Web Serial, USB or Bluetooth where Chrome and Edge offer them. Safari and

@@ -18,10 +18,13 @@ import { readJson, fail, send } from "../../server/http.js";
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   try {
     if (req.method !== "POST") return send(res, 405, { error: "Use POST" });
-    // A till must be paired before it can spend the shop's storage.
-    await requireDevice(req);
 
     const body = await readJson<HandleUploadBody>(req);
+    // Only handing out a token spends the shop's storage, so only that step is
+    // gated on the till being paired. The upload-completed notice arrives from
+    // Vercel's side of the upload, without the till's header, and needs nothing.
+    if (body.type === "blob.generate-client-token") await requireDevice(req);
+
     const result = await handleUpload({
       body,
       request: req,

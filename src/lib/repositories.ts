@@ -1,8 +1,10 @@
 import { db, uid, type Expense, type Product, type Sale, type SaleItem, type SaleWithItems, type Settings } from "./db";
 import { seedDemoData } from "./seed";
+import { queue, queueDelete, queueEverything, syncSoon } from "./sync/engine";
 
-// The UI only ever talks to these interfaces. Swapping Dexie for a real
-// database later means writing new implementations here, nothing more.
+// The UI only ever talks to these interfaces. Every write also stamps the row
+// with the moment it changed and drops a note in the sync outbox, which is what
+// lets two tills share one shop without the screens knowing anything about it.
 
 export interface ProductRepository {
   list(): Promise<Product[]>;
@@ -30,20 +32,31 @@ export const productsRepo: ProductRepository = {
     return db.products.where("barcode").equals(code.trim()).first();
   },
   async save(product) {
-    await db.products.put(product);
+    const stamped = { ...product, clientAt: Date.now() };
+    await db.products.put(stamped);
+    await queue("products", stamped.id);
+    syncSoon();
   },
   async remove(id) {
+    const at = Date.now();
     await db.products.delete(id);
+    await queueDelete("products", id, at);
+    syncSoon();
   },
   async adjustStock(id, newStock, reason) {
     const product = await db.products.get(id);
     if (!product) return;
+    const at = Date.now();
+    const movementId = uid();
     await db.transaction("rw", [db.products, db.stockMovements], async () => {
-      await db.products.update(id, { stock: newStock });
+      await db.products.update(id, { stock: newStock, clientAt: at });
       await db.stockMovements.add({
-        id: uid(), productId: id, createdAt: Date.now(), change: newStock - product.stock, reason,
+        id: movementId, productId: id, createdAt: at, change: newStock - product.stock, reason, clientAt: at,
       });
     });
+    await queue("products", id);
+    await queue("stockMovements", movementId);
+    syncSoon();
   },
 };
 
@@ -58,19 +71,38 @@ export const salesRepo: SaleRepository = {
     return sales.map((s) => ({ ...s, items: bySale.get(s.id) ?? [] }));
   },
   async create(sale, lines) {
-    const items: SaleItem[] = lines.map((l) => ({ ...l, id: uid(), saleId: sale.id }));
+    const at = Date.now();
+    const items: SaleItem[] = lines.map((l) => ({ ...l, id: uid(), saleId: sale.id, clientAt: at }));
+    const movementIds: string[] = [];
     await db.transaction("rw", [db.sales, db.saleItems, db.products, db.stockMovements], async () => {
-      await db.sales.add(sale);
+      await db.sales.add({ ...sale, clientAt: at });
       await db.saleItems.bulkAdd(items);
       for (const item of items) {
         const product = await db.products.get(item.productId);
         if (!product) continue;
-        await db.products.update(product.id, { stock: Math.max(0, product.stock - item.qty) });
+        // Deliberately not clamped at zero. If both tills sell the same last
+        // packet, the count goes to -1, which says plainly that the shelf is one
+        // short. A clamp would hide exactly the thing worth knowing.
+        await db.products.update(product.id, { stock: product.stock - item.qty, clientAt: at });
+        const movementId = uid();
+        movementIds.push(movementId);
         await db.stockMovements.add({
-          id: uid(), productId: product.id, createdAt: sale.createdAt, change: -item.qty, reason: "sale",
+          id: movementId, productId: product.id, createdAt: sale.createdAt, change: -item.qty, reason: "sale", clientAt: at,
         });
       }
     });
+
+    // One sale touches four tables, and every line of it has to reach the other
+    // till: the sale, its items, the stock it took, and the products whose
+    // shelf count just moved.
+    await queue("sales", sale.id);
+    for (const item of items) {
+      await queue("saleItems", item.id);
+      await queue("products", item.productId);
+    }
+    for (const id of movementIds) await queue("stockMovements", id);
+    syncSoon();
+
     return { ...sale, items };
   },
 };
@@ -85,13 +117,22 @@ export const settingsRepo: SettingsRepository = {
     return settings!;
   },
   async save(settings) {
-    await db.settings.put(settings);
+    const stamped = { ...settings, clientAt: Date.now() };
+    await db.settings.put(stamped);
+    await queue("settings", "shop");
+    syncSoon();
   },
 };
 
 export const expensesRepo = {
   async list(): Promise<Expense[]> { return db.expenses.orderBy("createdAt").reverse().toArray(); },
-  async add(label: string, amount: number) { await db.expenses.add({ id: uid(), createdAt: Date.now(), label, amount }); },
+  async add(label: string, amount: number) {
+    const at = Date.now();
+    const expense: Expense = { id: uid(), createdAt: at, label, amount, clientAt: at };
+    await db.expenses.add(expense);
+    await queue("expenses", expense.id);
+    syncSoon();
+  },
 };
 
 /* ---------------- Backup: one JSON file, the whole shop ---------------- */
@@ -125,7 +166,10 @@ export async function exportBackup(): Promise<void> {
   a.click();
   URL.revokeObjectURL(url);
   const current = await settingsRepo.get();
-  await settingsRepo.save({ ...current, lastBackupAt: Date.now() });
+  // Written straight to the till's own copy: noting when a backup was taken is
+  // this device's business and should not make the shop's shared settings look
+  // changed to the other counter.
+  await db.settings.put({ ...current, lastBackupAt: Date.now() });
 }
 
 export async function importBackup(file: File): Promise<void> {
@@ -140,6 +184,10 @@ export async function importBackup(file: File): Promise<void> {
     await db.saleItems.bulkAdd(parsed.saleItems);
     if (parsed.settings?.[0]) await db.settings.put(parsed.settings[0]);
   });
+  // A restore is an explicit request for this shop to look like the file, so
+  // the whole thing is offered to the shared database rather than left local.
+  await queueEverything();
+  syncSoon();
 }
 
 export async function resetDemoData(keep?: Settings) {

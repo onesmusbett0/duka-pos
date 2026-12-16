@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
-  Camera, Check, Delete, Lock, Package, Printer, ScanBarcode, Settings as SettingsIcon,
+  Camera, Check, CloudOff, Cloudy, Delete, Lock, Package, Printer, ScanBarcode, Settings as SettingsIcon,
   ShoppingBasket, TrendingUp, X,
 } from "lucide-react";
 import { EASE, fadeRise } from "./lib/motion";
 import { hashPasscode, verifyPasscode, type Expense, type Product, type SaleWithItems, type Settings } from "./lib/db";
 import { expensesRepo, productsRepo, salesRepo, settingsRepo } from "./lib/repositories";
 import { beep, hardwareSupport } from "./lib/hardware";
+import { startAutoSync, status, subscribe } from "./lib/sync/engine";
+import { timeAgo } from "./lib/timeAgo";
+import { useSyncStatus } from "./hooks/useSyncStatus";
 import { useBarcodeScanner } from "./hooks/useBarcodeScanner";
 import { useCart } from "./stores/cart";
 import {
@@ -267,6 +270,7 @@ export default function App() {
   const highlightTimer = useRef<number>(undefined);
   const reduced = useReducedMotion();
   const support = useRef(hardwareSupport()).current;
+  const syncState = useSyncStatus();
 
   const refresh = useCallback(async () => {
     const [s, p, allSales, e] = await Promise.all([settingsRepo.get(), productsRepo.list(), salesRepo.list(), expensesRepo.list()]);
@@ -276,6 +280,21 @@ export default function App() {
 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => { if (settings) document.documentElement.dataset.theme = settings.theme; }, [settings?.theme]);
+
+  // The till keeps selling whether or not this ever reaches the shop. When a
+  // sync does bring something back, the screens are told to re-read.
+  useEffect(() => {
+    let lastSeen = status().lastSyncAt;
+    const stop = startAutoSync();
+    const unsubscribe = subscribe(() => {
+      const current = status();
+      if (current.lastSyncAt && current.lastSyncAt !== lastSeen) {
+        lastSeen = current.lastSyncAt;
+        void refresh();
+      }
+    });
+    return () => { stop(); unsubscribe(); };
+  }, [refresh]);
 
   const toast = useCallback((title: string, opts?: ToastOpts) => {
     const id = Date.now() + Math.random();
@@ -295,7 +314,7 @@ export default function App() {
   const addToSale = useCallback((p: Product, el?: HTMLElement | null, viaScan = false) => {
     const cart = useCart.getState();
     const inBasket = cart.lines.find((l) => l.productId === p.id)?.qty ?? 0;
-    if (p.stock === 0) { toast(`You're out of ${p.name}.`, { detail: "It's on the restocking list in Reports." }); beep(settingsRef.current?.beep ?? true, false); return; }
+    if (p.stock <= 0) { toast(`You're out of ${p.name}.`, { detail: "It's on the restocking list in Reports." }); beep(settingsRef.current?.beep ?? true, false); return; }
     if (inBasket >= p.stock) { toast(`That's all the ${p.name} you have.`); return; }
 
     if (el && !reduced) {
@@ -393,10 +412,21 @@ export default function App() {
   };
 
   const lowCount = products.filter((p) => p.stock <= p.lowAt).length;
+  const sharing: { label: string; ok: boolean } = !syncState.deviceId
+    ? { label: "Not paired with a shop", ok: false }
+    : syncState.phase === "offline"
+      ? { label: syncState.pending ? `${syncState.pending} waiting to share` : "Offline, selling normally", ok: false }
+      : syncState.phase === "error"
+        ? { label: "The shop's server said no", ok: false }
+        : syncState.phase === "syncing"
+          ? { label: "Sharing with the shop...", ok: true }
+          : { label: syncState.lastSyncAt ? `Shared ${timeAgo(syncState.lastSyncAt)}` : "Paired, first share pending", ok: true };
+
   const hardware = [
     { icon: ScanBarcode, label: "Scanner ready", ok: true },
     { icon: Camera, label: support.camera ? "Camera available" : "No camera here", ok: support.camera },
     { icon: Printer, label: settings.printerName || "Browser print", ok: true },
+    { icon: sharing.ok ? Cloudy : CloudOff, label: sharing.label, ok: sharing.ok },
   ];
 
   return (

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  Bluetooth, Camera, Check, Download, Lock, Moon, Plus, Printer, ScanBarcode, Sun, Upload, Usb,
+  Bluetooth, Camera, Check, CloudOff, Cloudy, Download, Link2, Lock, Moon, Plus, Printer, RefreshCw, ScanBarcode, Sun, Upload, Unlink, Usb,
 } from "lucide-react";
 import { EASE, stagger } from "../lib/motion";
 import { kes } from "../lib/money";
@@ -9,7 +9,10 @@ import { hashPasscode, uid, verifyPasscode, type SaleWithItems } from "../lib/db
 import { expensesRepo, exportBackup, importBackup, resetDemoData } from "../lib/repositories";
 import { beep, connectPrinter, directPrinter, hardwareSupport, receiptText } from "../lib/hardware";
 import { downloadReceiptPdf } from "../lib/receiptPdf";
+import { timeAgo } from "../lib/timeAgo";
+import { enrollTill, sync, unpair } from "../lib/sync/engine";
 import { useBarcodeScanner, guessFormat, type ScanEvent } from "../hooks/useBarcodeScanner";
+import { useSyncStatus } from "../hooks/useSyncStatus";
 import { Modal } from "./dialogs";
 import {
   AnimatedMoney, PageHead, Primary, Secondary, Segmented, Thumb, Toggle, dayStart, hintCls, inputCls, labelCls, sameDay, stockLabel,
@@ -288,6 +291,12 @@ export function Reports({ ctx }: { ctx: AppCtx }) {
             ))}
             {!low.length && <li className="text-muted">Nothing's running low. The shelves are happy.</li>}
           </ul>
+          {low.some((p) => p.stock < 0) && (
+            <p className="mt-4 rounded-xl bg-surface p-4 text-[15px] leading-6 text-muted">
+              Anything marked "short" was sold on both tills at the same time, while they were apart. The number
+              is exactly how many you are over - count the shelf and set the count, and the two tills agree again.
+            </p>
+          )}
 
           <h3 className="mt-9 text-[18px] font-semibold">Recent sales</h3>
           <ul className="mt-3 divide-y divide-line">
@@ -354,9 +363,113 @@ export function Reports({ ctx }: { ctx: AppCtx }) {
 
 const PANELS = [
   ["shop", "Shop details"], ["receipts", "Receipts"], ["vat", "VAT and eTIMS"],
-  ["hardware", "Hardware"], ["backup", "Backup and restore"], ["passcode", "Passcode and theme"],
+  ["hardware", "Hardware"], ["sync", "Two tills"], ["backup", "Backup and restore"], ["passcode", "Passcode and theme"],
 ] as const;
 type Panel = (typeof PANELS)[number][0];
+
+/** Pairing a till with the shop, and the state of the shared copy. */
+function SyncPanel({ ctx }: { ctx: AppCtx }) {
+  const sync_ = useSyncStatus();
+  const [code, setCode] = useState("");
+  const [name, setName] = useState(ctx.settings.till ? `Till ${ctx.settings.till}` : "Counter");
+  const [adopt, setAdopt] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+
+  async function pair() {
+    setBusy(true); setNote("");
+    try {
+      const result = await enrollTill(code, name, { adopt });
+      await ctx.refresh();
+      ctx.toast("This till is now part of the shop.", {
+        tone: "success",
+        detail: `Sent ${result.pushed} ${result.pushed === 1 ? "change" : "changes"} up and brought ${result.pulled} back.`,
+      });
+      setCode("");
+    } catch (error) {
+      setNote((error as Error).message);
+    } finally { setBusy(false); }
+  }
+
+  async function now() {
+    setBusy(true); setNote("");
+    try {
+      const result = await sync();
+      await ctx.refresh();
+      ctx.toast(result.pushed || result.pulled ? "Shop brought up to date." : "Already up to date.", { tone: "success" });
+    } catch (error) {
+      setNote((error as Error).message);
+    } finally { setBusy(false); }
+  }
+
+  const paired = Boolean(sync_.deviceId);
+  const waiting = sync_.pending;
+
+  return (
+    <div className="max-w-2xl">
+      <h2 className="text-[20px] font-semibold">Two tills, one shop</h2>
+      <p className="mt-3 leading-6 text-muted">
+        This till keeps working with no internet, exactly as it always has. Pair it with the shop and it will
+        quietly share products, sales and stock with your other counter whenever there is a connection.
+      </p>
+
+      {paired ? (
+        <>
+          <div className="mt-7 rounded-2xl bg-surface p-6">
+            <div className="flex items-center gap-3">
+              {sync_.phase === "offline" ? <CloudOff size={22} className="text-warning" /> : <Cloudy size={22} className="text-success" />}
+              <p className="font-semibold">
+                {sync_.phase === "syncing" ? "Syncing now..."
+                  : sync_.phase === "offline" ? "No internet - this till is carrying on by itself."
+                  : sync_.phase === "error" ? "The shop's server said no." : "Paired with the shop."}
+              </p>
+            </div>
+            <p className="mt-2 text-[15px] leading-6 text-muted">
+              {sync_.lastSyncAt ? `Last shared ${timeAgo(sync_.lastSyncAt)}.` : "Not shared yet - the first sync is still to come."}
+              {waiting > 0
+                ? ` ${waiting} ${waiting === 1 ? "change is" : "changes are"} waiting to go up.`
+                : " Everything here has been shared."}
+            </p>
+            {sync_.error && <p className="mt-2 text-sm font-medium text-danger">{sync_.error}</p>}
+            <div className="mt-5 flex flex-wrap gap-3">
+              <Primary disabled={busy} onClick={now}><RefreshCw size={17} /> {busy ? "Working..." : "Sync now"}</Primary>
+              <Secondary disabled={busy} onClick={async () => { await unpair(); ctx.toast("This till stands alone again.", { detail: "It keeps its own data; nothing is deleted from the shop." }); }}>
+                <Unlink size={17} /> Unpair
+              </Secondary>
+            </div>
+          </div>
+          <p className="mt-4 text-sm leading-6 text-muted">
+            Unpairing stops the sharing. Nothing is deleted, here or on the shop's copy, and you can pair again
+            later with the setup code.
+          </p>
+        </>
+      ) : (
+        <>
+          <div className="mt-7 space-y-5">
+            <div>
+              <label className={labelCls} htmlFor="sync-code">The shop's setup code</label>
+              <input id="sync-code" value={code} onChange={(e) => { setCode(e.target.value); setNote(""); }}
+                placeholder="Paste the code from the shop's setup" className={`${inputCls} font-mono`} autoComplete="off" />
+              <p className={hintCls}>It lives in the deployment's settings, not in the database, so it can be changed without disturbing tills that already work.</p>
+            </div>
+            <div className="max-w-[280px]">
+              <label className={labelCls} htmlFor="sync-name">What should we call this till?</label>
+              <input id="sync-name" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
+            </div>
+            <Row title="This till is joining an existing shop"
+              detail="Take the shop's data as the truth, instead of sending this till's products and sales up as the shop's. Leave it off for the counter that is setting the shop up.">
+              <Toggle checked={adopt} onChange={setAdopt} label="This till is joining an existing shop" />
+            </Row>
+          </div>
+          {note && <p className="mt-4 text-sm font-medium text-danger">{note}</p>}
+          <Primary className="mt-6" disabled={busy || !code.trim()} onClick={pair}>
+            <Link2 size={17} /> {busy ? "Pairing..." : "Pair this till"}
+          </Primary>
+        </>
+      )}
+    </div>
+  );
+}
 
 function Row({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
   return (
@@ -596,11 +709,16 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
             </div>
           )}
 
+          {panel === "sync" && <SyncPanel ctx={ctx} />}
+
           {panel === "backup" && (
             <div className="max-w-xl">
               <h2 className="text-[20px] font-semibold">Backup and restore</h2>
               <p className="mt-3 leading-6 text-muted">
-                Your whole shop - products, sales, stock - lives in this browser, not on a server. That's why Duka works without internet, and why a backup file matters: clearing browser data would clear the shop with it.
+                Your whole shop - products, sales, stock - lives in this browser, which is why Duka works without
+                internet. If this till is paired with the shop, the same data is shared with your other counter
+                too, but a backup file is still worth keeping: clearing this browser's data would clear this
+                till's copy.
               </p>
               <p className={`mt-5 font-medium ${backupDays === null || backupDays > 7 ? "text-warning" : "text-success"}`}>
                 {backupDays === null ? "No backup yet." : backupDays === 0 ? "Backed up today. Nicely done." : `Last backup: ${backupDays} ${backupDays === 1 ? "day" : "days"} ago.`}
@@ -643,7 +761,7 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                 </Row>
               </div>
               <h3 className="mt-10 font-semibold">Change your passcode</h3>
-              <p className="mt-1.5 text-[15px] leading-6 text-muted">Six digits, kept only as a salted hash on this device. We never see it, because there's no server to see it on.</p>
+              <p className="mt-1.5 text-[15px] leading-6 text-muted">Six digits, kept only as a salted hash on this device. It never travels to the shop's shared copy, so even a stolen database dump cannot be attacked offline.</p>
               <div className="mt-6 max-w-[280px] space-y-4">
                 {([["current", "Current passcode"], ["next", "New passcode"], ["again", "New passcode again"]] as const).map(([key, label]) => (
                   <div key={key}>

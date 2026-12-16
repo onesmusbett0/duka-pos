@@ -92,6 +92,21 @@ describe("sync column mapping", () => {
     expect(() => rowToDb(TABLES.products, { name: "No id" }, "device-1")).toThrow(/no id/);
   });
 
+  it("carries the settings document as an object, not as its text form", () => {
+    const sent = rowToDb(TABLES.settings, {
+      id: "shop", data: { shopName: "Mwangi Mart", vatEnabled: true }, clientAt: 1_800_000_000_000,
+    }, "device-1");
+    expect(sent.columns).toContain("data");
+    expect(sent.values[sent.columns.indexOf("data")]).toEqual({ shopName: "Mwangi Mart", vatEnabled: true });
+
+    // Postgres hands jsonb back already parsed; it must survive the trip.
+    const read = rowFromDb(TABLES.settings, {
+      id: "shop", data: { shopName: "Mwangi Mart", vatEnabled: true },
+      client_at: "2026-12-16T10:00:00.000Z", device_id: "device-1", deleted: false,
+    });
+    expect(read.data).toEqual({ shopName: "Mwangi Mart", vatEnabled: true });
+  });
+
   it("pushes parents before children", () => {
     expect(PUSH_ORDER.indexOf("sales")).toBeLessThan(PUSH_ORDER.indexOf("saleItems"));
     expect(PUSH_ORDER.indexOf("products")).toBeLessThan(PUSH_ORDER.indexOf("stockMovements"));

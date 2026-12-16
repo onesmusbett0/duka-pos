@@ -135,13 +135,18 @@ export function rowToDb(spec: TableSpec, row: Record<string, unknown>, deviceId:
   return { columns, values };
 }
 
-/** One row from Postgres -> one row as the app wants it. */
+/** One row from Postgres -> one row as the app wants it.
+ *
+ * The settings document comes back from a jsonb column already parsed, so it is
+ * handed back untouched; running it through the text branch would turn it into
+ * the string "[object Object]".
+ */
 export function rowFromDb(spec: TableSpec, row: Record<string, unknown>) {
   const out: Record<string, unknown> = { id: String(row.id) };
   for (const [key, type] of Object.entries(spec.columns)) {
     if (key === "id") continue;
     const raw = row[columnName(key, spec)];
-    out[key] = fromDb(raw, type);
+    out[key] = spec.table === "settings" && key === "data" ? raw ?? undefined : fromDb(raw, type);
   }
   out.clientAt = fromDb(row.client_at, "time");
   out.deviceId = row.device_id ? String(row.device_id) : undefined;

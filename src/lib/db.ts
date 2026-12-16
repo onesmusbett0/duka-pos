@@ -1,8 +1,9 @@
-import Dexie, { type Table } from "dexie";
+﻿import Dexie, { type Table } from "dexie";
 
-// Everything lives in this browser. There is no server and no database
-// beyond IndexedDB; the repository layer in ./repositories.ts is the only
-// code that touches these tables, so a real backend can replace it later.
+// The till's own copy of the shop, in IndexedDB. This is what the screens read,
+// which is why selling works with no internet. A copy of the same data lives on
+// Neon Postgres so two tills can share a shop; ./sync/engine.ts is the only code
+// that talks to it, and it never blocks a sale.
 
 export type Category = "Staples" | "Fresh" | "Drinks" | "Pantry" | "Home";
 
@@ -22,7 +23,14 @@ export interface Product {
   imageIndex?: number;
   /** Uploaded photos are compressed WebP blobs, max 600px. */
   imageBlob?: Blob;
+  /** Uploaded photos also live in Vercel Blob; this is the immutable URL. */
+  photoUrl?: string;
+  photoHash?: string;
   sort: number;
+  /** When this row last changed, in epoch ms. The shared database settles
+   *  conflicts by comparing this, so a till with a wrong clock cannot
+   *  silently overwrite newer work from the other one. */
+  clientAt?: number;
 }
 
 export type PaymentMethod = "Cash" | "M-Pesa" | "Card" | "Split";
@@ -42,6 +50,7 @@ export interface Sale {
   change?: number;
   mpesaCode?: string;
   phone?: string;
+  clientAt?: number;
 }
 
 export interface SaleItem {
@@ -53,6 +62,7 @@ export interface SaleItem {
   cost: number;
   qty: number;
   vat: boolean;
+  clientAt?: number;
 }
 
 export interface SaleWithItems extends Sale {
@@ -65,6 +75,7 @@ export interface StockMovement {
   createdAt: number;
   change: number;
   reason: "sale" | "adjustment" | "restock" | "seed";
+  clientAt?: number;
 }
 
 export interface Expense {
@@ -72,6 +83,7 @@ export interface Expense {
   createdAt: number;
   label: string;
   amount: number;
+  clientAt?: number;
 }
 
 export interface Settings {
@@ -96,6 +108,46 @@ export interface Settings {
   printerName: string;
   lastBackupAt: number | null;
   receiptCounter: number;
+  clientAt?: number;
+}
+
+/* ---------------- Syncing with the shop's shared database ----------------
+ *
+ * IndexedDB stays the working copy. Three small tables make the sharing work:
+ *
+ *   outbox      rows this till changed and has not managed to push yet. It
+ *               holds only table names and ids, so editing the same product
+ *               twice leaves one entry rather than two.
+ *   tombstones  rows this till deleted. They have to travel too, or the other
+ *               till keeps showing a product that no longer exists.
+ *   syncState   the pull cursor, this till's token, and the last error.
+ */
+
+export type SyncTable = "products" | "sales" | "saleItems" | "stockMovements" | "expenses" | "settings";
+
+export interface OutboxEntry {
+  /** `${table}:${id}`, so queueing the same row twice is one entry. */
+  key: string;
+  table: SyncTable;
+  id: string;
+  queuedAt: number;
+}
+
+export interface Tombstone {
+  key: string;
+  table: SyncTable;
+  id: string;
+  clientAt: number;
+}
+
+export interface SyncState {
+  id: "sync";
+  /** The highest server_seq this till has seen. */
+  cursor: number;
+  deviceId: string;
+  token: string;
+  lastSyncAt: number | null;
+  lastError: string | null;
 }
 
 class DukaDatabase extends Dexie {
@@ -105,6 +157,9 @@ class DukaDatabase extends Dexie {
   stockMovements!: Table<StockMovement, string>;
   expenses!: Table<Expense, string>;
   settings!: Table<Settings, string>;
+  outbox!: Table<OutboxEntry, string>;
+  tombstones!: Table<Tombstone, string>;
+  syncState!: Table<SyncState, string>;
 
   constructor() {
     super("duka");
@@ -115,6 +170,17 @@ class DukaDatabase extends Dexie {
       stockMovements: "id, productId, createdAt",
       expenses: "id, createdAt",
       settings: "id",
+    });
+    this.version(2).stores({
+      products: "id, barcode, category, sort, clientAt",
+      sales: "id, createdAt, receiptNo, clientAt",
+      saleItems: "id, saleId, productId, clientAt",
+      stockMovements: "id, productId, createdAt, clientAt",
+      expenses: "id, createdAt, clientAt",
+      settings: "id, clientAt",
+      outbox: "key, queuedAt",
+      tombstones: "key, clientAt",
+      syncState: "id",
     });
   }
 }

@@ -12,6 +12,7 @@ import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, whatsAppLin
 import { downloadReceiptPdf } from "../lib/receiptPdf";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { createFrameDecoder } from "../lib/barcodeCamera";
+import { uploadPhoto } from "../lib/sync/photo";
 import { useCart } from "../stores/cart";
 import {
   AnimatedMoney, Primary, Secondary, Thumb, Toggle, hintCls, inputCls, labelCls,
@@ -546,6 +547,7 @@ export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: D
   const [photo, setPhoto] = useState<Blob | undefined>(editing?.imageBlob);
   const [photoNote, setPhotoNote] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
@@ -578,17 +580,38 @@ export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: D
       setError(`That barcode already belongs to ${duplicate.name}. Give this one a different code, or leave it empty.`);
       return;
     }
+
+    // Only a picture that is new or has been replaced needs to go up. The
+    // upload is skipped when the photo is unchanged, and a failure here is not
+    // fatal: the picture still lives on this till either way.
+    let photoUrl = editing?.photoUrl;
+    let photoHash = editing?.photoHash;
+    let note = "";
+    if (photo && photo !== editing?.imageBlob) {
+      setSaving(true);
+      try {
+        const uploaded = await uploadPhoto(photo);
+        photoUrl = uploaded.url;
+        photoHash = uploaded.hash;
+      } catch {
+        note = " The photo is saved on this till, but not shared with the shop yet.";
+      } finally {
+        setSaving(false);
+      }
+    }
+
     const product: Product = {
       id: editing?.id ?? uid(),
       name: name.trim(), price: Number(price), stock: Number(stock) || 0,
       cost: Number(cost) || 0, barcode: barcode.trim(), category,
       lowAt: Number(lowAt) || 5, expiry: expiry || undefined, vat,
       imageSheet: editing?.imageSheet, imageIndex: editing?.imageIndex, imageBlob: photo,
+      photoUrl, photoHash,
       sort: editing?.sort ?? ctx.products.length,
     };
     await productsRepo.save(product);
     await ctx.refresh();
-    ctx.toast(editing ? `${product.name} is updated.` : `${product.name} is on the shelf.`, { tone: "success" });
+    ctx.toast((editing ? `${product.name} is updated.` : `${product.name} is on the shelf.`) + note, { tone: "success" });
     onClose();
   }
 
@@ -710,7 +733,9 @@ export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: D
 
         <div className="flex gap-3 border-t border-line px-7 py-5">
           <Secondary className="flex-1" onClick={onClose}>Cancel</Secondary>
-          <Primary className="flex-[2]" onClick={save}>{editing ? "Save changes" : "Add to the shop"}</Primary>
+          <Primary className="flex-[2]" disabled={saving} onClick={save}>
+            {saving ? "Saving..." : editing ? "Save changes" : "Add to the shop"}
+          </Primary>
         </div>
       </motion.aside>
     </div>

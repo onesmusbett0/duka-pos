@@ -16,4 +16,14 @@ export default defineConfig({
       "@": path.resolve(__dirname, "src"),
     },
   },
+  server: {
+    // In development the functions run on Vercel, so the same /api paths the
+    // built app uses are proxied there. Nothing in src/ knows the difference.
+    proxy: {
+      "/api": {
+        target: process.env.DUKA_API ?? "https://duka-pos-eight.vercel.app",
+        changeOrigin: true,
+      },
+    },
+  },
 });
