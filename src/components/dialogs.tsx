@@ -310,6 +310,15 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
 
 interface DetectorLike { detect(source: CanvasImageSource): Promise<{ rawValue: string }[]> }
 
+/** The camera a shopkeeper picked is remembered per machine, not per shop. */
+const CAMERA_KEY = "duka.camera";
+function readStoredCamera(): string | null {
+  try { return localStorage.getItem(CAMERA_KEY) || null; } catch { return null; }
+}
+function storeCamera(deviceId: string | null) {
+  try { deviceId ? localStorage.setItem(CAMERA_KEY, deviceId) : localStorage.removeItem(CAMERA_KEY); } catch { /* private mode */ }
+}
+
 export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: CameraState; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -317,6 +326,10 @@ export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: Ca
   const [state, setState] = useState<"asking" | "ready" | "denied" | "none">("asking");
   const [canDecode, setCanDecode] = useState(true);
   const [facing, setFacing] = useState<"environment" | "user">("environment");
+  // Which camera this machine should use. It's a property of the device, not of
+  // the shop, so it lives in localStorage rather than the shop settings.
+  const [chosenCamera, setChosenCamera] = useState<string | null>(readStoredCamera);
+  const [cameras, setCameras] = useState<{ deviceId: string; label: string }[]>([]);
   const [torch, setTorch] = useState(false);
   const [hasTorch, setHasTorch] = useState(false);
   const [flash, setFlash] = useState(false);
@@ -345,7 +358,10 @@ export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: Ca
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) { setState("none"); return; }
       try {
-        const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false });
+        const s = await navigator.mediaDevices.getUserMedia({
+          video: chosenCamera ? { deviceId: { exact: chosenCamera } } : { facingMode: facing },
+          audio: false,
+        });
         if (stopped) { s.getTracks().forEach((t) => t.stop()); return; }
         stream.current = s;
         if (video.current) { video.current.srcObject = s; await video.current.play().catch(() => {}); }
@@ -364,7 +380,15 @@ export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: Ca
           } catch { /* a blurry frame is normal */ }
         }, 130);
       } catch (err) {
-        if (!stopped) setState((err as Error).name === "NotAllowedError" ? "denied" : "none");
+        const name = (err as Error).name;
+        // The remembered camera has gone away (unplugged, or the phone dropped
+        // off): forget it and let the browser pick again.
+        if (chosenCamera && (name === "OverconstrainedError" || name === "NotFoundError")) {
+          storeCamera(null);
+          setChosenCamera(null);
+          return;
+        }
+        if (!stopped) setState(name === "NotAllowedError" ? "denied" : "none");
       }
     })();
     return () => {
@@ -373,7 +397,22 @@ export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: Ca
       stream.current?.getTracks().forEach((t) => t.stop()); // never leave the camera on
       stream.current = null;
     };
-  }, [facing]);
+  }, [facing, chosenCamera]);
+
+  // Camera names are only revealed once permission has been granted, so this
+  // re-lists whenever the stream changes and on plug/unplug.
+  useEffect(() => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const list = () => {
+      navigator.mediaDevices.enumerateDevices()
+        .then((all) => setCameras(all.filter((d) => d.kind === "videoinput")
+          .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `Camera ${i + 1}` }))))
+        .catch(() => setCameras([]));
+    };
+    list();
+    navigator.mediaDevices.addEventListener("devicechange", list);
+    return () => navigator.mediaDevices.removeEventListener("devicechange", list);
+  }, [state]);
 
   async function flipTorch() {
     const track = stream.current?.getVideoTracks()[0];
@@ -417,8 +456,10 @@ export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: Ca
                   <button onClick={flipTorch} aria-label="Toggle torch" aria-pressed={torch}
                     className={`grid h-11 w-11 place-items-center rounded-full ${torch ? "bg-white text-black" : "bg-black/45 text-white"}`}><Flashlight size={19} /></button>
                 )}
-                <button onClick={() => setFacing(facing === "environment" ? "user" : "environment")} aria-label="Switch camera"
-                  className="grid h-11 w-11 place-items-center rounded-full bg-black/45 text-white"><RefreshCw size={19} /></button>
+                {!chosenCamera && (
+                  <button onClick={() => setFacing(facing === "environment" ? "user" : "environment")} aria-label="Switch camera"
+                    className="grid h-11 w-11 place-items-center rounded-full bg-black/45 text-white"><RefreshCw size={19} /></button>
+                )}
               </div>
               <AnimatePresence>
                 {floated && (
@@ -448,6 +489,17 @@ export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: Ca
             </div>
           )}
         </div>
+
+        {cameras.length > 1 && (
+          <div className="flex items-center gap-3 border-t border-line px-6 py-3">
+            <label htmlFor="camera-pick" className="shrink-0 text-sm font-medium text-muted">Camera</label>
+            <select id="camera-pick" value={chosenCamera ?? ""} className={`${inputCls} flex-1`}
+              onChange={(e) => { const next = e.target.value || null; storeCamera(next); setChosenCamera(next); }}>
+              <option value="">Let the browser choose</option>
+              {cameras.map((c) => <option key={c.deviceId} value={c.deviceId}>{c.label}</option>)}
+            </select>
+          </div>
+        )}
 
         <div className="px-6 py-5">
           {state === "ready" && !canDecode && (
