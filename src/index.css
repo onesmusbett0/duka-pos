@@ -112,22 +112,45 @@ button:disabled { cursor: not-allowed; }
 }
 
 /* ---------------- Receipt printing (58mm / 80mm) ---------------- */
+/* These three numbers are the only place the receipt's type size lives; hardware.ts
+   reads them back so the page box can be sized to the roll. */
+:root {
+  --receipt-font: 10.5px; /* 42 columns of Chivo Mono measure 70mm; 74mm available */
+  --receipt-line: 1.45;
+  --receipt-pad: 3mm;
+}
+html[data-paper="58"] {
+  --receipt-font: 10px; /* 32 columns measure 51mm; 53mm available */
+  --receipt-pad: 2.5mm;
+}
+
 #print-receipt { display: none; }
 
 @media print {
-  @page { size: 80mm auto; margin: 4mm; }
+  /* Chrome ignores `size: 80mm auto` outright, so hardware.ts replaces this with
+     a real width and a height measured from the receipt's line count. */
+  @page { size: 80mm 200mm; margin: 0; }
+
   body * { visibility: hidden; }
   #print-receipt {
     display: block;
     visibility: visible;
     position: absolute;
-    top: 0; left: 0;
+    inset: 0 auto auto 0;
     width: 80mm;
+    padding: var(--receipt-pad);
+    box-sizing: border-box;
     font-family: "Chivo Mono", monospace;
-    font-size: 11.5px;
-    line-height: 1.55;
+    font-size: var(--receipt-font);
+    line-height: var(--receipt-line);
     white-space: pre-wrap;
     color: #000;
     background: #fff;
+  }
+
+  /* A 58mm roll carries 32 columns, so the type steps down to keep every line
+     inside the paper instead of running off the edge. */
+  html[data-paper="58"] #print-receipt {
+    width: 58mm;
   }
 }

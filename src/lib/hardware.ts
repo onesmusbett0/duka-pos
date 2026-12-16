@@ -101,15 +101,45 @@ export interface ReceiptPrinter {
   print(sale: SaleWithItems, shop: Settings): Promise<void>;
 }
 
+/** The receipt's type metrics live in CSS; read them back so maths stays honest. */
+function printMetrics() {
+  const style = getComputedStyle(document.documentElement);
+  return {
+    fontPx: parseFloat(style.getPropertyValue("--receipt-font")) || 10.5,
+    lineHeight: parseFloat(style.getPropertyValue("--receipt-line")) || 1.45,
+    padMm: parseFloat(style.getPropertyValue("--receipt-pad")) || 3,
+  };
+}
+
+/** Paper-width rules for the print page box, rewritten whenever paper changes. */
+let paperStyle: HTMLStyleElement | null = null;
+function applyPaper(paper: 58 | 80, lines: number) {
+  document.documentElement.dataset.paper = String(paper);
+
+  // Chrome treats `size: 80mm auto` as invalid and falls back to A4, so the page
+  // height is worked out from the number of lines the receipt will print. Four
+  // millimetres of slack stops a rounding error spilling onto a second page.
+  const { fontPx, lineHeight, padMm } = printMetrics();
+  const textMm = (lines * fontPx * lineHeight) / (96 / 25.4);
+  const heightMm = Math.ceil(textMm + padMm * 2 + 4);
+
+  if (!paperStyle) {
+    paperStyle = document.createElement("style");
+    paperStyle.id = "print-paper";
+  }
+  paperStyle.textContent = `@media print { @page { size: ${paper}mm ${heightMm}mm; margin: 0; } }`;
+  if (!paperStyle.isConnected) document.head.appendChild(paperStyle);
+}
+
 /** Always available, in every browser. Renders the print-only receipt, then window.print(). */
 export const browserPrinter: ReceiptPrinter = {
   name: "Browser print",
   async print(sale, shop) {
+    const text = receiptText(sale, shop);
     const el = document.getElementById("print-receipt");
-    if (el) {
-      el.textContent = receiptText(sale, shop);
-      el.style.width = shop.paperWidth === 58 ? "58mm" : "80mm";
-    }
+    if (el) el.textContent = text;
+    // The driver follows the page box, so a 58mm roll must be asked for by name.
+    applyPaper(shop.paperWidth, text.split("\n").length);
     window.print();
   },
 };
