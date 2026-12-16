@@ -113,15 +113,16 @@ button:disabled { cursor: not-allowed; }
 
 /* ---------------- Receipt printing (58mm / 80mm) ---------------- */
 /* These three numbers are the only place the receipt's type size lives; hardware.ts
-   reads them back so the page box can be sized to the roll. */
+   reads them back so the page box can be sized to the roll. Padding matches what
+   the printer can actually reach: 72mm inside an 80mm roll, 48mm inside a 58mm one. */
 :root {
-  --receipt-font: 10.5px; /* 42 columns of Chivo Mono measure 70mm; 74mm available */
+  --receipt-font: 10.5px; /* 42 columns of Chivo Mono measure 70mm; 72mm available */
   --receipt-line: 1.45;
-  --receipt-pad: 3mm;
+  --receipt-pad: 4mm;
 }
 html[data-paper="58"] {
-  --receipt-font: 10px; /* 32 columns measure 51mm; 53mm available */
-  --receipt-pad: 2.5mm;
+  --receipt-font: 9.4px; /* 32 columns measure 47.7mm; 48mm available */
+  --receipt-pad: 5mm;
 }
 
 #print-receipt { display: none; }
@@ -131,12 +132,13 @@ html[data-paper="58"] {
      a real width and a height measured from the receipt's line count. */
   @page { size: 80mm 200mm; margin: 0; }
 
-  body * { visibility: hidden; }
+  body { margin: 0; background: #fff; }
+  /* The app must leave the page box entirely, not merely turn invisible: hidden
+     layout still decides how many pages get fed through the printer. */
+  body > *:not(#print-receipt) { display: none !important; }
+
   #print-receipt {
     display: block;
-    visibility: visible;
-    position: absolute;
-    inset: 0 auto auto 0;
     width: 80mm;
     padding: var(--receipt-pad);
     box-sizing: border-box;

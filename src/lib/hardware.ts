@@ -131,13 +131,25 @@ function applyPaper(paper: 58 | 80, lines: number) {
   if (!paperStyle.isConnected) document.head.appendChild(paperStyle);
 }
 
+/** The print-only receipt: created on first use, and kept out of the app's tree so
+ *  that printing can hide the app outright instead of leaving its layout in place. */
+function receiptElement(): HTMLElement {
+  let el = document.getElementById("print-receipt");
+  if (!el) {
+    el = document.createElement("pre");
+    el.id = "print-receipt";
+    el.setAttribute("aria-hidden", "true");
+  }
+  if (el.parentElement !== document.body) document.body.appendChild(el);
+  return el;
+}
+
 /** Always available, in every browser. Renders the print-only receipt, then window.print(). */
 export const browserPrinter: ReceiptPrinter = {
   name: "Browser print",
   async print(sale, shop) {
     const text = receiptText(sale, shop);
-    const el = document.getElementById("print-receipt");
-    if (el) el.textContent = text;
+    receiptElement().textContent = text;
     // The driver follows the page box, so a 58mm roll must be asked for by name.
     applyPaper(shop.paperWidth, text.split("\n").length);
     window.print();

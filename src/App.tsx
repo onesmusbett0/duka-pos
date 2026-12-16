@@ -539,8 +539,6 @@ export default function App() {
           ))}
         </AnimatePresence>
       </div>
-
-      <pre id="print-receipt" aria-hidden="true" />
     </div>
   );
 }

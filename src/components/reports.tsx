@@ -567,7 +567,8 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                 {s.printerName
                   ? `${s.printerName} is your receipt printer, printing directly over ESC/POS.`
                   : "Right now receipts go through your browser's print dialog, which works everywhere."}{" "}
-                {!support.usb && !support.serial && !support.bluetooth && "Direct printing works in Chrome or Edge, so we'll keep using the browser here."}
+                {!support.usb && !support.serial && !support.bluetooth && "Direct printing works in Chrome or Edge, so we'll keep using the browser here."}{" "}
+                The receipt already asks for {s.paperWidth}mm paper, so just pick that roll in the dialog.
               </p>
               <div className="mt-5 flex flex-wrap gap-3">
                 {support.usb && <Secondary onClick={() => connect("usb")}><Usb size={17} /> Connect USB printer</Secondary>}
