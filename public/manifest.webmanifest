@@ -1,0 +1,11 @@
+{
+  "name": "Duka - point of sale",
+  "short_name": "Duka",
+  "description": "A simple till for a small shop. Selling, stock and a few simple numbers, all on this device.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F5",
+  "theme_color": "#E2582B",
+  "icons": []
+}

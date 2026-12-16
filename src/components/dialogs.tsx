@@ -1,0 +1,663 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Banknote, Camera, Check, ChevronDown, CreditCard, Flashlight, ImagePlus,
+  MessageCircle, Printer, RefreshCw, ScanLine, Smartphone, X,
+} from "lucide-react";
+import { backdropMotion, dialogMotion, drawerMotion, EASE } from "../lib/motion";
+import { cartTotals, kes, marginPercent } from "../lib/money";
+import { uid, type Category, type PaymentMethod, type Product, type SaleWithItems } from "../lib/db";
+import { salesRepo, productsRepo } from "../lib/repositories";
+import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, whatsAppLink, type MpesaOutcome } from "../lib/hardware";
+import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
+import { useCart } from "../stores/cart";
+import {
+  AnimatedMoney, Primary, Secondary, Thumb, Toggle, hintCls, inputCls, labelCls,
+  type AppCtx, type CameraState, type DrawerState,
+} from "./shared";
+
+export function Modal({ children, onClose, wide = false, label }: { children: ReactNode; onClose: () => void; wide?: boolean; label: string }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={label}>
+      <motion.button aria-label="Close" {...backdropMotion} onClick={onClose} className="absolute inset-0 bg-black/35" />
+      <motion.div
+        {...dialogMotion}
+        className={`relative max-h-[94dvh] w-full overflow-y-auto rounded-t-2xl bg-paper shadow-[var(--shadow-floating)] sm:rounded-2xl ${wide ? "sm:max-w-[760px]" : "sm:max-w-[600px]"}`}
+      >
+        {children}
+      </motion.div>
+    </div>
+  );
+}
+
+/* ============================== Payment ============================== */
+
+export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => void }) {
+  const cart = useCart();
+  const [snapshot] = useState(() => ({ lines: cart.lines, discount: cart.discount }));
+  const [method, setMethod] = useState<"Cash" | "M-Pesa" | "Card" | "Split">("M-Pesa");
+  const [received, setReceived] = useState("");
+  const [phone, setPhone] = useState("0712 345 678");
+  const [cashPart, setCashPart] = useState("");
+  const [mpesa, setMpesa] = useState<"idle" | "waiting" | "failed" | "timeout">("idle");
+  const [sale, setSale] = useState<SaleWithItems | null>(null);
+  const [busy, setBusy] = useState(false);
+  const signal = useRef<{ force?: MpesaOutcome }>({});
+
+  const lines = useMemo(
+    () => snapshot.lines.flatMap((l) => {
+      const p = ctx.products.find((x) => x.id === l.productId);
+      return p ? [{ product: p, qty: l.qty }] : [];
+    }),
+    [snapshot, ctx.products],
+  );
+  const totals = cartTotals(lines.map((l) => ({ price: l.product.price, qty: l.qty, vat: l.product.vat })), snapshot.discount, ctx.settings.vatEnabled);
+  const receivedNum = Number(received) || 0;
+  const change = Math.max(0, receivedNum - totals.total);
+  const phoneOk = /^0[17]\d{8}$/.test(phone.replace(/\s/g, ""));
+
+  async function finish(payment: PaymentMethod, extra: Partial<SaleWithItems> = {}) {
+    if (busy) return;
+    setBusy(true);
+    const created = await salesRepo.create(
+      {
+        id: uid(),
+        receiptNo: `MM-${String(ctx.settings.receiptCounter).padStart(4, "0")}`,
+        createdAt: Date.now(),
+        subtotal: totals.subtotal, discount: totals.discount, vatIncluded: totals.vatIncluded, total: totals.total,
+        payment, ...extra,
+      },
+      lines.map((l) => ({
+        productId: l.product.id, name: l.product.name, price: l.product.price, cost: l.product.cost, qty: l.qty, vat: l.product.vat,
+      })),
+    );
+    await ctx.saveSettings({ receiptCounter: ctx.settings.receiptCounter + 1 });
+    cart.clear();
+    await ctx.refresh();
+    setSale(created);
+    setBusy(false);
+    if (ctx.settings.autoPrint) setTimeout(() => directPrinter.print(created, ctx.settings), 500);
+  }
+
+  async function sendMpesa() {
+    setMpesa("waiting");
+    signal.current = {};
+    const result = await mockMpesa.requestPayment(phone, totals.total, signal.current);
+    if (result.outcome === "paid") finish("M-Pesa", { mpesaCode: result.code, phone });
+    else setMpesa(result.outcome === "timeout" ? "timeout" : "failed");
+  }
+
+  if (sale) {
+    return (
+      <Modal onClose={onClose} wide label="Sale paid">
+        <div className="grid sm:grid-cols-[1fr_300px]">
+          <div className="p-8 sm:p-10">
+            <svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true">
+              <motion.circle cx="38" cy="38" r="34" fill="none" stroke="var(--success)" strokeWidth="3"
+                initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.45, ease: EASE }} />
+              <motion.path d="M24 39.5 34 49 53 28" fill="none" stroke="var(--success)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"
+                initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.35, delay: 0.3, ease: EASE }} />
+            </svg>
+            <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.35, duration: 0.25, ease: EASE }}>
+              <h2 className="mt-6 text-[28px] font-bold leading-9">Paid {kes(sale.total)}</h2>
+              <p className="mt-1.5 text-muted">
+                {sale.payment}{sale.mpesaCode ? ` · ${sale.mpesaCode}` : ""} · Receipt {sale.receiptNo}
+              </p>
+              {sale.received ? (
+                <p className="mt-6">
+                  <span className="block text-sm text-muted">Change to give</span>
+                  <AnimatedMoney value={sale.change ?? 0} className="text-[40px] font-bold leading-[48px]" />
+                </p>
+              ) : (
+                <p className="mt-6 text-muted">Stock's updated. Nothing else to do here.</p>
+              )}
+              <div className="mt-8 flex flex-col gap-3">
+                <Primary onClick={onClose} className="h-14 w-full text-[17px]">New sale</Primary>
+                <div className="flex gap-3">
+                  <Secondary className="flex-1" onClick={() => directPrinter.print(sale, ctx.settings)}>
+                    <Printer size={18} /> Print receipt
+                  </Secondary>
+                  <a href={whatsAppLink(sale, ctx.settings, sale.phone)} target="_blank" rel="noreferrer"
+                    className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-line-strong bg-paper px-4 font-medium transition-colors hover:bg-surface">
+                    <MessageCircle size={18} /> WhatsApp
+                  </a>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+          <div className="hidden bg-surface p-7 sm:block" aria-hidden="true">
+            <pre className="whitespace-pre-wrap rounded-lg bg-white p-5 font-mono text-[12px] leading-[18px] text-[#111111] shadow-[0_2px_12px_rgb(60_40_20/0.10)]">
+              {receiptText(sale, ctx.settings)}
+            </pre>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
+
+  const tiles = [
+    { id: "Cash" as const, icon: Banknote, name: "Cash", detail: "Work out the change" },
+    { id: "M-Pesa" as const, icon: Smartphone, name: "M-Pesa", detail: `Till ${ctx.settings.till}` },
+    { id: "Card" as const, icon: CreditCard, name: "Card", detail: "Tap or insert" },
+  ];
+
+  return (
+    <Modal onClose={onClose} label="Take payment">
+      <div className="p-7 sm:p-9">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-[28px] font-bold leading-9">That'll be {kes(totals.total)}</h2>
+            <p className="mt-1 text-muted">
+              {totals.itemCount} {totals.itemCount === 1 ? "item" : "items"}
+              {totals.discount ? ` · ${kes(totals.discount)} discount` : ""}
+              {totals.vatIncluded ? ` · VAT of ${kes(totals.vatIncluded)} included` : ""}
+            </p>
+          </div>
+          <button onClick={onClose} aria-label="Close payment" className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink">
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="mt-7 grid grid-cols-3 gap-3" role="radiogroup" aria-label="How are they paying?">
+          {tiles.map((t) => (
+            <button key={t.id} role="radio" aria-checked={method === t.id}
+              onClick={() => { setMethod(t.id); setMpesa("idle"); }}
+              className={`rounded-xl border p-4 text-left transition-colors ${method === t.id ? "border-accent bg-accent-soft" : "border-line hover:border-line-strong hover:bg-surface"}`}>
+              <t.icon size={24} strokeWidth={1.7} className={method === t.id ? "text-accent" : "text-muted"} />
+              <span className="mt-3 block font-semibold">{t.name}</span>
+              <span className="mt-0.5 block text-[13px] leading-[18px] text-muted">{t.detail}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-7 min-h-[188px]">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={method + (method === "M-Pesa" ? mpesa : "")}
+              initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: EASE }}>
+
+              {method === "Cash" && (
+                <div>
+                  <label className={labelCls} htmlFor="received">Cash received</label>
+                  <div className="flex items-center gap-3">
+                    <input id="received" inputMode="numeric" autoFocus value={received}
+                      onChange={(e) => setReceived(e.target.value.replace(/[^\d]/g, ""))}
+                      placeholder={String(totals.total)} className={`${inputCls} tnum h-14 flex-1 text-[20px] font-semibold`} />
+                    <div className="text-right">
+                      <span className="block text-[13px] text-muted">Change</span>
+                      <AnimatedMoney value={change} className="text-[24px] font-bold leading-7" />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {[{ l: "Exact", v: totals.total }, { l: "500", v: 500 }, { l: "1,000", v: 1000 }, { l: "2,000", v: 2000 }]
+                      .filter((q) => q.v >= totals.total || q.l === "Exact")
+                      .map((q) => (
+                        <button key={q.l} onClick={() => setReceived(String(q.v))}
+                          className="h-11 rounded-xl border border-line px-4 font-medium transition-colors hover:border-line-strong hover:bg-surface">
+                          {q.l === "Exact" ? "Exact" : `KES ${q.l}`}
+                        </button>
+                      ))}
+                  </div>
+                  {receivedNum > 0 && receivedNum < totals.total && (
+                    <p className="mt-3 text-sm text-warning">That's {kes(totals.total - receivedNum)} short of the total.</p>
+                  )}
+                  <Primary className="mt-6 h-14 w-full text-[17px]" disabled={busy || receivedNum < totals.total}
+                    onClick={() => finish("Cash", { received: receivedNum, change })}>
+                    {change ? `Give ${kes(change)} change · finish sale` : "Finish sale"}
+                  </Primary>
+                </div>
+              )}
+
+              {method === "M-Pesa" && mpesa === "idle" && (
+                <div>
+                  <label className={labelCls} htmlFor="mpesa-phone">Customer's phone number</label>
+                  <input id="mpesa-phone" inputMode="tel" autoFocus value={phone} onChange={(e) => setPhone(e.target.value)}
+                    className={`${inputCls} tnum h-14 text-[20px] font-semibold tracking-wide`} />
+                  <p className={hintCls}>{phoneOk ? "We'll send a request to this phone. They just enter their PIN." : "That doesn't look like a Kenyan number yet."}</p>
+                  <Primary className="mt-5 h-14 w-full text-[17px]" disabled={!phoneOk} onClick={sendMpesa}>
+                    Send M-Pesa request
+                  </Primary>
+                  <button className="mx-auto mt-4 block text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
+                    onClick={() => finish("M-Pesa", { phone })}>
+                    Customer paid to Till {ctx.settings.till} - confirm manually
+                  </button>
+                </div>
+              )}
+
+              {method === "M-Pesa" && mpesa === "waiting" && (
+                <div className="py-2 text-center">
+                  <motion.span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-surface"
+                    animate={{ scale: [1, 1.06, 1] }} transition={{ repeat: Infinity, duration: 1.4, ease: "easeInOut" }}>
+                    <Smartphone size={28} className="text-accent" />
+                  </motion.span>
+                  <p className="mt-5 text-[18px] font-semibold">Waiting for {phone}…</p>
+                  <p className="mx-auto mt-1.5 max-w-[340px] text-muted">The request is on their phone. This usually takes a few seconds.</p>
+                  <div className="mt-6 flex items-center justify-center gap-5 text-sm">
+                    <button className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline" onClick={() => (signal.current.force = "failed")}>Simulate failure</button>
+                    <button className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline" onClick={() => (signal.current.force = "timeout")}>Simulate timeout</button>
+                  </div>
+                </div>
+              )}
+
+              {method === "M-Pesa" && (mpesa === "failed" || mpesa === "timeout") && (
+                <div className="py-2">
+                  <p className="text-[18px] font-semibold">{mpesa === "failed" ? "That request didn't go through." : "We didn't hear back in time."}</p>
+                  <p className="mt-1.5 max-w-[420px] text-muted">
+                    {mpesa === "failed"
+                      ? "The customer may have cancelled it, or their balance was low. No money has moved."
+                      : "Check whether they got an M-Pesa message before sending another request."}
+                  </p>
+                  <div className="mt-6 flex gap-3">
+                    <Primary className="h-14 flex-1" onClick={sendMpesa}>Send it again</Primary>
+                    <Secondary className="h-14 flex-1" onClick={() => finish("M-Pesa", { phone })}>They paid the Till</Secondary>
+                  </div>
+                </div>
+              )}
+
+              {method === "Card" && (
+                <div className="py-2 text-center">
+                  <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-surface"><CreditCard size={28} className="text-accent" /></span>
+                  <p className="mt-5 text-[18px] font-semibold">Ask them to tap or insert their card</p>
+                  <p className="mt-1.5 text-muted">{kes(totals.total)} on your card reader.</p>
+                  <Primary className="mt-7 h-14 w-full text-[17px]" disabled={busy} onClick={() => finish("Card")}>Card paid</Primary>
+                </div>
+              )}
+
+              {method === "Split" && (
+                <div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className={labelCls} htmlFor="split-cash">Cash part</label>
+                      <input id="split-cash" inputMode="numeric" autoFocus value={cashPart}
+                        onChange={(e) => setCashPart(e.target.value.replace(/[^\d]/g, ""))} className={`${inputCls} tnum h-14 text-[20px] font-semibold`} />
+                    </div>
+                    <div>
+                      <span className={labelCls}>M-Pesa covers the rest</span>
+                      <p className="flex h-14 items-center rounded-xl bg-surface px-4 text-[20px] font-semibold"><AnimatedMoney value={Math.max(0, totals.total - (Number(cashPart) || 0))} /></p>
+                    </div>
+                  </div>
+                  <Primary className="mt-6 h-14 w-full text-[17px]"
+                    disabled={busy || !Number(cashPart) || Number(cashPart) >= totals.total}
+                    onClick={() => finish("Split", { cashPart: Number(cashPart), mpesaPart: totals.total - Number(cashPart), phone })}>
+                    Finish split payment
+                  </Primary>
+                </div>
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+
+        {method !== "Split" && mpesa !== "waiting" ? (
+          <button onClick={() => setMethod("Split")} className="mt-2 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline">
+            Paying two ways? Split the payment
+          </button>
+        ) : method === "Split" ? (
+          <button onClick={() => setMethod("Cash")} className="mt-2 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline">
+            Back to one payment
+          </button>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
+/* =========================== Camera scanner =========================== */
+
+interface DetectorLike { detect(source: CanvasImageSource): Promise<{ rawValue: string }[]> }
+
+export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: CameraState; onClose: () => void }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const recent = useRef(new Map<string, number>());
+  const [state, setState] = useState<"asking" | "ready" | "denied" | "none">("asking");
+  const [canDecode, setCanDecode] = useState(true);
+  const [facing, setFacing] = useState<"environment" | "user">("environment");
+  const [torch, setTorch] = useState(false);
+  const [hasTorch, setHasTorch] = useState(false);
+  const [flash, setFlash] = useState(false);
+  const [floated, setFloated] = useState<string | null>(null);
+  const [manual, setManual] = useState("");
+
+  const accept = useRef((_code: string) => {});
+  accept.current = (code: string) => {
+    const clean = code.trim();
+    if (!clean) return;
+    const now = Date.now();
+    if (now - (recent.current.get(clean) ?? 0) < 1500) return; // the same pack, seen twice
+    recent.current.set(clean, now);
+    const name = camera.onCode(clean);
+    beep(ctx.settings.beep, Boolean(name));
+    setFlash(true);
+    setFloated(name ?? "That barcode isn't in your products");
+    setTimeout(() => setFlash(false), 200);
+    setTimeout(() => setFloated(null), 1400);
+    if (!camera.continuous && name) setTimeout(onClose, 420);
+  };
+
+  useEffect(() => {
+    let stopped = false;
+    let timer: number | undefined;
+    (async () => {
+      if (!navigator.mediaDevices?.getUserMedia) { setState("none"); return; }
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false });
+        if (stopped) { s.getTracks().forEach((t) => t.stop()); return; }
+        stream.current = s;
+        if (video.current) { video.current.srcObject = s; await video.current.play().catch(() => {}); }
+        const capabilities = s.getVideoTracks()[0].getCapabilities() as MediaTrackCapabilities & { torch?: boolean };
+        setHasTorch(Boolean(capabilities.torch));
+        setState("ready");
+
+        const Detector = (window as unknown as { BarcodeDetector?: new (o: unknown) => DetectorLike }).BarcodeDetector;
+        if (!Detector) { setCanDecode(false); return; }
+        const detector = new Detector({ formats: ["ean_13", "ean_8", "upc_a", "code_128", "qr_code"] });
+        timer = window.setInterval(async () => {
+          if (!video.current || video.current.readyState < 2) return;
+          try {
+            const found = await detector.detect(video.current);
+            if (found[0]) accept.current(found[0].rawValue);
+          } catch { /* a blurry frame is normal */ }
+        }, 130);
+      } catch (err) {
+        if (!stopped) setState((err as Error).name === "NotAllowedError" ? "denied" : "none");
+      }
+    })();
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      stream.current?.getTracks().forEach((t) => t.stop()); // never leave the camera on
+      stream.current = null;
+    };
+  }, [facing]);
+
+  async function flipTorch() {
+    const track = stream.current?.getVideoTracks()[0];
+    if (!track) return;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] });
+      setTorch(!torch);
+    } catch { setHasTorch(false); }
+  }
+
+  const corner = "absolute h-9 w-9 border-[3px] transition-colors duration-150";
+  const cornerColour = flash ? "#3db873" : "rgba(255,255,255,.95)";
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={camera.title}>
+      <motion.button aria-label="Close scanner" {...backdropMotion} onClick={onClose} className="absolute inset-0 bg-black/50" />
+      <motion.div {...dialogMotion} className="relative w-full overflow-hidden rounded-t-2xl bg-paper shadow-[var(--shadow-floating)] sm:max-w-[560px] sm:rounded-2xl">
+        <div className="flex items-center justify-between px-6 py-4">
+          <div>
+            <h2 className="text-[20px] font-semibold leading-7">{camera.title}</h2>
+            <p className="text-sm text-muted">{camera.continuous ? "Keep scanning - items join the sale as you go." : "Point the camera at the barcode."}</p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="grid h-11 w-11 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink"><X size={20} /></button>
+        </div>
+
+        <div className="relative aspect-[4/3] bg-[#17150f]">
+          <video ref={video} playsInline muted className="h-full w-full object-cover" />
+          {state === "ready" && (
+            <>
+              <motion.div className="absolute left-1/2 top-1/2 h-[46%] w-[74%] -translate-x-1/2 -translate-y-1/2"
+                animate={{ scale: flash ? 1.02 : [1, 1.012, 1] }} transition={flash ? { duration: 0.15 } : { repeat: Infinity, duration: 2.4, ease: "easeInOut" }}>
+                <span className={`${corner} left-0 top-0 rounded-tl-2xl border-b-0 border-r-0`} style={{ borderColor: cornerColour }} />
+                <span className={`${corner} right-0 top-0 rounded-tr-2xl border-b-0 border-l-0`} style={{ borderColor: cornerColour }} />
+                <span className={`${corner} bottom-0 left-0 rounded-bl-2xl border-r-0 border-t-0`} style={{ borderColor: cornerColour }} />
+                <span className={`${corner} bottom-0 right-0 rounded-br-2xl border-l-0 border-t-0`} style={{ borderColor: cornerColour }} />
+                <motion.span className="absolute left-3 right-3 h-[2px] rounded bg-accent/90"
+                  animate={{ top: ["12%", "88%", "12%"] }} transition={{ repeat: Infinity, duration: 2.8, ease: "easeInOut" }} />
+              </motion.div>
+              <div className="absolute bottom-4 right-4 flex gap-2">
+                {hasTorch && (
+                  <button onClick={flipTorch} aria-label="Toggle torch" aria-pressed={torch}
+                    className={`grid h-11 w-11 place-items-center rounded-full ${torch ? "bg-white text-black" : "bg-black/45 text-white"}`}><Flashlight size={19} /></button>
+                )}
+                <button onClick={() => setFacing(facing === "environment" ? "user" : "environment")} aria-label="Switch camera"
+                  className="grid h-11 w-11 place-items-center rounded-full bg-black/45 text-white"><RefreshCw size={19} /></button>
+              </div>
+              <AnimatePresence>
+                {floated && (
+                  <motion.p key={floated + String(Date.now()).slice(0, -3)} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
+                    className="absolute left-1/2 top-5 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-white px-4 py-2 text-sm font-semibold text-[#111111] shadow-lg">
+                    <Check size={16} className="text-success" /> {floated}
+                  </motion.p>
+                )}
+              </AnimatePresence>
+            </>
+          )}
+          {state !== "ready" && (
+            <div className="absolute inset-0 grid place-items-center bg-surface p-8 text-center">
+              <div className="max-w-[360px]">
+                <Camera size={34} className="mx-auto text-muted" strokeWidth={1.5} />
+                <p className="mt-4 font-semibold">
+                  {state === "asking" ? "Asking for the camera…" : state === "denied" ? "The camera's switched off for Duka." : "No camera here."}
+                </p>
+                <p className="mt-1.5 text-sm leading-5 text-muted">
+                  {state === "asking"
+                    ? "Your browser should show a small prompt in a moment."
+                    : state === "denied"
+                      ? "Click the camera icon in your browser's address bar, allow it, then open the scanner again. You can also type the barcode below."
+                      : "This device doesn't have a camera we can use. A USB scanner will work just as well, or type the barcode below."}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="px-6 py-5">
+          {state === "ready" && !canDecode && (
+            <p className="mb-4 rounded-xl bg-surface px-4 py-3 text-sm leading-5 text-muted">
+              This browser can't read barcodes from the camera yet - Chrome and Edge can. Type the number under the barcode and you're away.
+            </p>
+          )}
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); accept.current(manual); setManual(""); }}>
+            <input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="Or type the barcode"
+              aria-label="Type the barcode" className={`${inputCls} tnum flex-1 font-mono text-[15px]`} />
+            <Secondary type="submit">Add</Secondary>
+          </form>
+          <button className="mt-3.5 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
+            onClick={() => accept.current(ctx.products[0]?.barcode ?? "")}>
+            No pack handy? Pretend-scan the Brookside milk
+          </button>
+          {state === "ready" && canDecode && <p className="mt-2 text-[13px] text-muted">A bit dark in here? The torch button on the preview helps.</p>}
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+/* ========================= Add / edit product ========================= */
+
+const CATEGORIES: Category[] = ["Staples", "Fresh", "Drinks", "Pantry", "Home"];
+
+export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: DrawerState; onClose: () => void }) {
+  const editing = drawer.product;
+  const [name, setName] = useState(editing?.name ?? "");
+  const [price, setPrice] = useState(editing ? String(editing.price) : "");
+  const [stock, setStock] = useState(editing ? String(editing.stock) : "12");
+  const [cost, setCost] = useState(editing?.cost ? String(editing.cost) : "");
+  const [barcode, setBarcode] = useState(editing?.barcode ?? drawer.barcode ?? "");
+  const [category, setCategory] = useState<Category>(editing?.category ?? "Staples");
+  const [lowAt, setLowAt] = useState(String(editing?.lowAt ?? 5));
+  const [expiry, setExpiry] = useState(editing?.expiry ?? "");
+  const [vat, setVat] = useState(editing?.vat ?? true);
+  const [more, setMore] = useState(Boolean(drawer.barcode) || false);
+  const [photo, setPhoto] = useState<Blob | undefined>(editing?.imageBlob);
+  const [photoNote, setPhotoNote] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+
+  // The pack in her hand can fill this in: the field listens for the scanner.
+  useBarcodeScanner((scan) => { setBarcode(scan.code); setMore(true); setError(""); beep(ctx.settings.beep); },
+    { prefix: ctx.settings.scannerPrefix, suffix: ctx.settings.scannerSuffix });
+
+  const code = barcode.trim();
+  const duplicate = code
+    ? ctx.products.find((p) => p.barcode === code && p.id !== editing?.id)
+    : undefined;
+  const margin = marginPercent(Number(price), Number(cost));
+
+  async function takePhoto(file?: File) {
+    if (!file) return;
+    try {
+      const blob = await compressPhoto(file);
+      setPhoto(blob);
+      setPhotoNote(`Cropped square and tidied up - ${Math.max(1, Math.round(blob.size / 1024))} KB, so it won't slow anything down.`);
+    } catch { setPhotoNote("That picture didn't work. Try another one?"); }
+  }
+
+  async function save() {
+    if (!name.trim()) { setError("Give it a name first."); return; }
+    if (!Number(price)) { setError("What do you sell it for?"); return; }
+    // One barcode, one product. Two products sharing a code means a scan can
+    // quietly charge for the wrong thing, so this is a hard stop.
+    if (duplicate) {
+      setError(`That barcode already belongs to ${duplicate.name}. Give this one a different code, or leave it empty.`);
+      return;
+    }
+    const product: Product = {
+      id: editing?.id ?? uid(),
+      name: name.trim(), price: Number(price), stock: Number(stock) || 0,
+      cost: Number(cost) || 0, barcode: barcode.trim(), category,
+      lowAt: Number(lowAt) || 5, expiry: expiry || undefined, vat,
+      imageSheet: editing?.imageSheet, imageIndex: editing?.imageIndex, imageBlob: photo,
+      sort: editing?.sort ?? ctx.products.length,
+    };
+    await productsRepo.save(product);
+    await ctx.refresh();
+    ctx.toast(editing ? `${product.name} is updated.` : `${product.name} is on the shelf.`, { tone: "success" });
+    onClose();
+  }
+
+  return (
+    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={editing ? "Edit product" : "Add product"}>
+      <motion.button aria-label="Close" {...backdropMotion} onClick={onClose} className="absolute inset-0 bg-black/35" />
+      <motion.aside {...drawerMotion} className="absolute right-0 top-0 flex h-full w-full max-w-[480px] flex-col bg-paper shadow-[var(--shadow-floating)]">
+        <div className="flex items-center justify-between px-7 py-5">
+          <h2 className="text-[22px] font-bold leading-7">{editing ? "Edit product" : "Add a product"}</h2>
+          <button onClick={onClose} aria-label="Close" className="grid h-11 w-11 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink"><X size={20} /></button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-7 pb-7">
+          <div
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); takePhoto(e.dataTransfer.files[0]); }}
+            className={`flex gap-5 rounded-2xl border p-4 transition-colors ${dragging ? "border-accent bg-accent-soft" : "border-line bg-surface"}`}
+          >
+            <Thumb product={{ name: name || "?", imageSheet: editing?.imageSheet, imageIndex: editing?.imageIndex, imageBlob: photo }}
+              className="h-32 w-32 shrink-0 rounded-2xl text-[18px]" />
+            <div className="min-w-0 py-1">
+              <p className="font-semibold leading-6">A photo helps you spot it fast</p>
+              <p className="mt-1 text-sm leading-5 text-muted">Drop one here, or:</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button onClick={() => cameraInput.current?.click()} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line-strong bg-paper px-3.5 text-sm font-medium hover:bg-surface">
+                  <Camera size={16} /> Take photo
+                </button>
+                <button onClick={() => fileInput.current?.click()} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line-strong bg-paper px-3.5 text-sm font-medium hover:bg-surface">
+                  <ImagePlus size={16} /> Choose a file
+                </button>
+              </div>
+              <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={(e) => takePhoto(e.target.files?.[0])} />
+              <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => takePhoto(e.target.files?.[0])} />
+            </div>
+          </div>
+          {photoNote && <p className="mt-2 text-sm text-muted">{photoNote}</p>}
+
+          <div className="mt-7 space-y-5">
+            <div>
+              <label className={labelCls} htmlFor="p-name">Name</label>
+              <input id="p-name" autoFocus={!editing} value={name} onChange={(e) => setName(e.target.value)}
+                placeholder="Brookside Milk 500ml" className={`${inputCls} h-14 text-[17px]`} />
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={labelCls} htmlFor="p-price">Price (KES)</label>
+                <input id="p-price" inputMode="numeric" value={price} onChange={(e) => setPrice(e.target.value.replace(/[^\d.]/g, ""))}
+                  placeholder="65" className={`${inputCls} tnum h-14 text-[17px] font-semibold`} />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="p-stock">On the shelf now</label>
+                <input id="p-stock" inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value.replace(/[^\d]/g, ""))}
+                  className={`${inputCls} tnum h-14 text-[17px]`} />
+              </div>
+            </div>
+          </div>
+
+          <button onClick={() => setMore(!more)} aria-expanded={more} className="mt-7 inline-flex items-center gap-1.5 font-medium text-accent hover:text-accent-hover">
+            More details
+            <motion.span animate={{ rotate: more ? 180 : 0 }} transition={{ duration: 0.2 }}><ChevronDown size={17} /></motion.span>
+          </button>
+
+          <AnimatePresence initial={false}>
+            {more && (
+              <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.25, ease: EASE }} className="overflow-hidden">
+                <div className="space-y-5 pt-5">
+                  <div>
+                    <label className={labelCls} htmlFor="p-cost">What it costs you (KES)</label>
+                    <input id="p-cost" inputMode="numeric" value={cost} onChange={(e) => setCost(e.target.value.replace(/[^\d.]/g, ""))}
+                      placeholder="54" className={`${inputCls} tnum`} />
+                    {margin !== null && (
+                      <p className="mt-1.5 text-sm text-muted">You keep <span className="money text-ink">{kes(Number(price) - Number(cost))}</span> a piece - that's {margin}%.</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="p-barcode">Barcode</label>
+                    <div className="flex gap-2">
+                      <input id="p-barcode" value={barcode} aria-invalid={Boolean(duplicate)} onChange={(e) => { setBarcode(e.target.value.trim()); setError(""); }}
+                        placeholder="Scan the pack, or type it" className={`${inputCls} flex-1 font-mono text-[15px] ${duplicate ? "border-warning" : ""}`} />
+                      <Secondary type="button" className="shrink-0 px-3.5"
+                        onClick={() => ctx.openCamera({ title: "Scan the barcode", continuous: false, onCode: (value) => { setBarcode(value); setError(""); return value; } })}>
+                        <ScanLine size={18} /> Camera
+                      </Secondary>
+                    </div>
+                    <p className={hintCls}>A USB or Bluetooth scanner works here too - just scan the pack.</p>
+                    {duplicate && <p className="mt-1.5 text-sm font-medium text-warning">Heads up: {duplicate.name} already has this barcode. Change it before saving.</p>}
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className={labelCls} htmlFor="p-cat">Shelf</label>
+                      <select id="p-cat" value={category} onChange={(e) => setCategory(e.target.value as Category)} className={inputCls}>
+                        {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={labelCls} htmlFor="p-low">Warn me below</label>
+                      <input id="p-low" inputMode="numeric" value={lowAt} onChange={(e) => setLowAt(e.target.value.replace(/[^\d]/g, ""))} className={`${inputCls} tnum`} />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 items-end gap-4">
+                    <div>
+                      <label className={labelCls} htmlFor="p-expiry">Expiry, if it matters</label>
+                      <input id="p-expiry" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} className={inputCls} />
+                    </div>
+                    <label className="flex h-12 items-center justify-between gap-3">
+                      <span className="text-sm font-medium">Price includes VAT</span>
+                      <Toggle checked={vat} onChange={setVat} label="Price includes VAT" />
+                    </label>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {error && <p className="mt-5 text-sm font-medium text-danger">{error}</p>}
+        </div>
+
+        <div className="flex gap-3 border-t border-line px-7 py-5">
+          <Secondary className="flex-1" onClick={onClose}>Cancel</Secondary>
+          <Primary className="flex-[2]" onClick={save}>{editing ? "Save changes" : "Add to the shop"}</Primary>
+        </div>
+      </motion.aside>
+    </div>
+  );
+}
+

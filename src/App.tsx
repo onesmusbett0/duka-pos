@@ -1,0 +1,546 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import {
+  Camera, Check, Delete, Lock, Package, Printer, ScanBarcode, Settings as SettingsIcon,
+  ShoppingBasket, TrendingUp, X,
+} from "lucide-react";
+import { EASE, fadeRise } from "./lib/motion";
+import { hashPasscode, verifyPasscode, type Expense, type Product, type SaleWithItems, type Settings } from "./lib/db";
+import { expensesRepo, productsRepo, salesRepo, settingsRepo } from "./lib/repositories";
+import { beep, hardwareSupport } from "./lib/hardware";
+import { useBarcodeScanner } from "./hooks/useBarcodeScanner";
+import { useCart } from "./stores/cart";
+import {
+  Logo, Primary, Secondary, Thumb, Toggle, inputCls, labelCls,
+  type AppCtx, type CameraState, type DrawerState, type Screen, type ToastOpts,
+} from "./components/shared";
+import { CameraDialog, PaymentDialog, ProductDrawer } from "./components/dialogs";
+import { Products, Sell } from "./components/screens";
+import { Reports, SettingsScreen } from "./components/reports";
+
+/* ============================ Passcode pad ============================ */
+
+function PasscodePad({ value, onChange, shakes = 0, compact = false }: {
+  value: string; onChange: (v: string) => void; shakes?: number; compact?: boolean;
+}) {
+  const press = useCallback((key: string) => {
+    if (key === "back") onChange(value.slice(0, -1));
+    else if (value.length < 6) onChange(value + key);
+  }, [value, onChange]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (/^\d$/.test(e.key)) press(e.key);
+      if (e.key === "Backspace") press("back");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [press]);
+
+  return (
+    <motion.div key={shakes} animate={shakes ? { x: [0, -9, 9, -6, 6, 0] } : { x: 0 }} transition={{ duration: 0.3 }}>
+      <div className="flex justify-center gap-3" aria-label={`${value.length} of 6 digits entered`}>
+        {Array.from({ length: 6 }).map((_, i) => (
+          <motion.span key={i} animate={{ scale: value.length === i + 1 ? [1, 1.35, 1] : 1 }} transition={{ duration: 0.2 }}
+            className={`h-3.5 w-3.5 rounded-full border-2 transition-colors ${i < value.length ? "border-accent bg-accent" : "border-line-strong"}`} />
+        ))}
+      </div>
+      <div className={`mx-auto grid w-fit grid-cols-3 ${compact ? "mt-6 gap-2" : "mt-8 gap-3"}`}>
+        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "back"].map((key, i) =>
+          key === "" ? <span key={i} /> : (
+            <motion.button key={key} type="button" whileTap={{ scale: 0.93 }} onClick={() => press(key)}
+              aria-label={key === "back" ? "Delete last digit" : key}
+              className={`${compact ? "h-14 w-14 text-[20px]" : "h-[68px] w-[68px] text-[24px]"} grid place-items-center rounded-full font-medium transition-colors ${key === "back" ? "text-muted hover:bg-surface" : "bg-surface hover:bg-surface-2"}`}>
+              {key === "back" ? <Delete size={22} /> : key}
+            </motion.button>
+          ),
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
+function AuthFrame({ children, note }: { children: React.ReactNode; note: string }) {
+  return (
+    <div className="grid min-h-dvh place-items-center bg-surface p-4 sm:p-8">
+      <motion.div {...fadeRise} className="grid w-full max-w-[1020px] overflow-hidden rounded-2xl border border-line bg-paper shadow-[var(--shadow-floating)] md:grid-cols-[44%_1fr]">
+        <div className="relative hidden min-h-[620px] md:block">
+          <img src="/images/mwangi-mart.jpg" alt="The shelves at Mwangi Mart, Kilimani" className="absolute inset-0 h-full w-full object-cover" />
+          <p className="absolute bottom-5 left-5 right-5 rounded-xl bg-white/95 px-4 py-3 text-[14px] leading-5 text-[#3d3830]">{note}</p>
+        </div>
+        <div className="flex min-h-[620px] flex-col justify-center px-7 py-10 sm:px-12">{children}</div>
+      </motion.div>
+    </div>
+  );
+}
+
+function Unlock({ settings, onUnlock }: { settings: Settings; onUnlock: () => void }) {
+  const [code, setCode] = useState("");
+  const [shakes, setShakes] = useState(0);
+  const [forgot, setForgot] = useState(false);
+  const demo = localStorage.getItem("duka-demo-passcode");
+
+  useEffect(() => {
+    if (code.length !== 6) return;
+    (async () => {
+      if (await verifyPasscode(code, settings)) onUnlock();
+      else { setShakes((n) => n + 1); setTimeout(() => setCode(""), 320); }
+    })();
+  }, [code, settings, onUnlock]);
+
+  return (
+    <AuthFrame note="Everything's on this device, so the shop works even when the internet doesn't.">
+      <div className="mx-auto w-full max-w-[360px] text-center">
+        <span className="flex justify-center"><Logo size={58} /></span>
+        <h1 className="mt-5 text-[32px] font-bold leading-10 tracking-[-0.01em]">Welcome back, {settings.owner}</h1>
+        <p className="mt-1.5 text-muted">{settings.shopName} · {settings.location}</p>
+        <div className="mt-9">
+          <PasscodePad value={code} onChange={setCode} shakes={shakes} />
+        </div>
+        <p className="mt-6 h-6 text-sm" aria-live="polite">
+          {shakes > 0 && code.length === 0
+            ? <span className="font-medium text-danger">That passcode isn't right. Try again.</span>
+            : demo ? <span className="text-muted">Demo passcode: <button className="font-mono font-semibold text-accent" onClick={() => setCode(demo)}>{demo}</button> - tap it to walk in.</span>
+            : <span className="text-muted">Your six digits, and we're open.</span>}
+        </p>
+        <button onClick={() => setForgot(!forgot)} aria-expanded={forgot}
+          className="mt-2 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline">
+          Forgot your passcode?
+        </button>
+        <AnimatePresence initial={false}>
+          {forgot && (
+            <motion.p initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+              className="overflow-hidden text-left text-sm leading-6 text-muted">
+              <span className="mt-4 block rounded-xl bg-surface p-4">
+                There's no server holding a spare key, so we can't email you a reset link. Resetting Duka clears
+                everything stored in this browser - unless you have a backup file, which you can import to bring the
+                shop back exactly as it was. If you made one, keep it close.
+              </span>
+            </motion.p>
+          )}
+        </AnimatePresence>
+      </div>
+    </AuthFrame>
+  );
+}
+
+function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void> }) {
+  const [step, setStep] = useState(0);
+  const [shopName, setShopName] = useState("Mwangi Mart");
+  const [owner, setOwner] = useState("Grace");
+  const [location, setLocation] = useState("Kilimani, Nairobi");
+  const [code, setCode] = useState("");
+  const [vat, setVat] = useState(true);
+  const [kraPin, setKraPin] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function finish(demo = false) {
+    setBusy(true);
+    const passcode = demo ? "123456" : code;
+    const { hash, salt } = await hashPasscode(passcode);
+    if (demo) localStorage.setItem("duka-demo-passcode", "123456");
+    else localStorage.removeItem("duka-demo-passcode");
+    await onDone({
+      setupDone: true, shopName: shopName.trim() || "My Duka", owner: owner.trim() || "Friend", location,
+      passcodeHash: hash, passcodeSalt: salt, vatEnabled: vat, kraPin: kraPin.trim().toUpperCase(),
+    });
+  }
+
+  const steps = ["Your shop", "Passcode", "VAT"];
+  return (
+    <AuthFrame note="Three small questions, then you're selling. Your products and sales stay on this device.">
+      <div className="mx-auto w-full max-w-[400px]">
+        <div className="flex items-center gap-3.5">
+          <Logo size={46} />
+          <div>
+            <p className="text-[20px] font-bold leading-6">Duka</p>
+            <p className="text-sm text-muted">A till that feels like home</p>
+          </div>
+        </div>
+
+        <div className="mt-9 flex items-center gap-2" aria-label={`Step ${step + 1} of 3: ${steps[step]}`}>
+          {steps.map((label, i) => (
+            <div key={label} className="flex-1">
+              <span className={`block h-1.5 rounded-full transition-colors duration-300 ${i <= step ? "bg-accent" : "bg-line"}`} />
+              <span className={`mt-2 block text-[13px] ${i === step ? "font-semibold" : "text-muted"}`}>{label}</span>
+            </div>
+          ))}
+        </div>
+
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div key={step} initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }}
+            transition={{ duration: 0.22, ease: EASE }} className="mt-8 min-h-[330px]">
+            {step === 0 && (
+              <div>
+                <h1 className="text-[28px] font-bold leading-9">Karibu. What's the shop called?</h1>
+                <div className="mt-7 space-y-5">
+                  <div><label className={labelCls} htmlFor="s-shop">Shop name</label>
+                    <input id="s-shop" autoFocus value={shopName} onChange={(e) => setShopName(e.target.value)} className={`${inputCls} h-14 text-[18px] font-medium`} /></div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div><label className={labelCls} htmlFor="s-owner">Your name</label>
+                      <input id="s-owner" value={owner} onChange={(e) => setOwner(e.target.value)} className={inputCls} /></div>
+                    <div><label className={labelCls} htmlFor="s-where">Where</label>
+                      <input id="s-where" value={location} onChange={(e) => setLocation(e.target.value)} className={inputCls} /></div>
+                  </div>
+                </div>
+                <p className="mt-5 text-sm text-muted">We've filled in Grace's shop to show you around. Change anything you like.</p>
+              </div>
+            )}
+            {step === 1 && (
+              <div className="text-center">
+                <h1 className="text-left text-[28px] font-bold leading-9">Choose a passcode</h1>
+                <p className="mb-7 mt-2 text-left text-muted">Six digits to open the shop. It never leaves this device.</p>
+                <PasscodePad value={code} onChange={setCode} compact />
+                <button onClick={() => setCode("123456")} className="mt-5 text-sm font-medium text-accent">Use 123456 for now</button>
+              </div>
+            )}
+            {step === 2 && (
+              <div>
+                <h1 className="text-[28px] font-bold leading-9">Do you charge VAT?</h1>
+                <p className="mt-2 text-muted">Prices on the shelf already include it, so customers never see the total grow.</p>
+                <div className="mt-7 flex items-center justify-between gap-4 rounded-xl border border-line p-5">
+                  <div>
+                    <p className="font-semibold">Yes - 16%</p>
+                    <p className="mt-0.5 text-sm text-muted">Shown quietly on each receipt.</p>
+                  </div>
+                  <Toggle checked={vat} onChange={setVat} label="I charge VAT" />
+                </div>
+                {vat && (
+                  <div className="mt-5">
+                    <label className={labelCls} htmlFor="s-kra">KRA PIN, if you have it handy</label>
+                    <input id="s-kra" value={kraPin} onChange={(e) => setKraPin(e.target.value)} placeholder="You can add this later" className={`${inputCls} font-mono`} />
+                  </div>
+                )}
+                <p className="mt-5 text-sm text-muted">Money is in KES, always. No settings safari required.</p>
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
+
+        <div className="mt-6 flex gap-3">
+          {step > 0 && <Secondary onClick={() => setStep(step - 1)}>Back</Secondary>}
+          {step < 2 ? (
+            <Primary className="h-14 flex-1 text-[17px]" disabled={step === 1 && code.length !== 6} onClick={() => setStep(step + 1)}>
+              Continue
+            </Primary>
+          ) : (
+            <Primary className="h-14 flex-1 text-[17px]" disabled={busy} onClick={() => finish(false)}>Open my shop</Primary>
+          )}
+        </div>
+        {step === 0 && (
+          <button onClick={() => finish(true)} disabled={busy}
+            className="mx-auto mt-6 block text-[15px] font-semibold text-accent hover:text-accent-hover">
+            Just looking? Walk straight into the demo shop →
+          </button>
+        )}
+      </div>
+    </AuthFrame>
+  );
+}
+
+/* ================================ The app ================================ */
+
+const NAV: { id: Screen; label: string; icon: typeof ShoppingBasket }[] = [
+  { id: "sell", label: "Sell", icon: ShoppingBasket },
+  { id: "products", label: "Products", icon: Package },
+  { id: "reports", label: "Reports", icon: TrendingUp },
+  { id: "settings", label: "Settings", icon: SettingsIcon },
+];
+
+interface Toast { id: number; title: string; opts?: ToastOpts }
+interface Flying { id: number; product: Product; from: DOMRect; dx: number; dy: number }
+
+export default function App() {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [sales, setSales] = useState<SaleWithItems[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [unlocked, setUnlocked] = useState(() => sessionStorage.getItem("duka-unlocked") === "yes");
+  const [screen, setScreen] = useState<Screen>("sell");
+  const [drawer, setDrawer] = useState<DrawerState | null>(null);
+  const [camera, setCamera] = useState<CameraState | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [flying, setFlying] = useState<Flying[]>([]);
+  const settingsRef = useRef<Settings | null>(null);
+  const highlightTimer = useRef<number>(undefined);
+  const reduced = useReducedMotion();
+  const support = useRef(hardwareSupport()).current;
+
+  const refresh = useCallback(async () => {
+    const [s, p, allSales, e] = await Promise.all([settingsRepo.get(), productsRepo.list(), salesRepo.list(), expensesRepo.list()]);
+    settingsRef.current = s;
+    setSettings(s); setProducts(p); setSales(allSales); setExpenses(e);
+  }, []);
+
+  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { if (settings) document.documentElement.dataset.theme = settings.theme; }, [settings?.theme]);
+
+  const toast = useCallback((title: string, opts?: ToastOpts) => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t.slice(-2), { id, title, opts }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), opts?.onAction ? 7000 : 4500);
+  }, []);
+
+  const saveSettings = useCallback(async (patch: Partial<Settings>) => {
+    const current = settingsRef.current;
+    if (!current) return;
+    const next = { ...current, ...patch };
+    settingsRef.current = next;
+    setSettings(next);
+    await settingsRepo.save(next);
+  }, []);
+
+  const addToSale = useCallback((p: Product, el?: HTMLElement | null, viaScan = false) => {
+    const cart = useCart.getState();
+    const inBasket = cart.lines.find((l) => l.productId === p.id)?.qty ?? 0;
+    if (p.stock === 0) { toast(`You're out of ${p.name}.`, { detail: "It's on the restocking list in Reports." }); beep(settingsRef.current?.beep ?? true, false); return; }
+    if (inBasket >= p.stock) { toast(`That's all the ${p.name} you have.`); return; }
+
+    if (el && !reduced) {
+      const from = el.getBoundingClientRect();
+      const basket = document.getElementById("current-sale")?.getBoundingClientRect();
+      if (basket && basket.left > from.left) {
+        const id = Date.now() + Math.random();
+        setFlying((f) => [...f, { id, product: p, from, dx: basket.left + 56 - from.left, dy: basket.top + 90 - from.top }]);
+        setTimeout(() => setFlying((f) => f.filter((x) => x.id !== id)), 340);
+      }
+    }
+    cart.add(p);
+    if (viaScan) beep(settingsRef.current?.beep ?? true);
+    setHighlightId(p.id);
+    window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightId(null), 650);
+  }, [toast, reduced]);
+
+  const productsRef = useRef(products);
+  productsRef.current = products;
+  const handleScannedCode = useCallback((code: string): string | null => {
+    const clean = code.trim();
+    if (!clean) return null;
+    const found = productsRef.current.find((p) => p.barcode === clean);
+    if (found) { addToSale(found, null, true); return found.name; }
+    beep(settingsRef.current?.beep ?? true, false);
+    toast(`Barcode ${clean} isn't in your products.`, {
+      detail: "Add it now and it'll scan properly next time.",
+      actionLabel: "Add it",
+      onAction: () => setDrawer({ barcode: clean }),
+    });
+    return null;
+  }, [addToSale, toast]);
+
+  useBarcodeScanner(
+    (scan) => handleScannedCode(scan.code),
+    {
+      enabled: Boolean(unlocked && settings?.setupDone && screen === "sell" && !drawer && !paying && !camera),
+      prefix: settings?.scannerPrefix ?? "", suffix: settings?.scannerSuffix ?? "",
+    },
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+      if (e.key === "/" && !typing) { e.preventDefault(); document.getElementById("sell-search")?.focus(); }
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && useCart.getState().lines.length && screen === "sell") {
+        e.preventDefault(); setPaying(true);
+      }
+      if (e.key === "Escape") { if (camera) setCamera(null); else if (drawer) setDrawer(null); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [screen, camera, drawer]);
+
+  if (!settings) {
+    return (
+      <div className="flex h-dvh bg-paper" aria-busy="true" aria-label="Opening the shop">
+        <div className="hidden w-60 border-r border-line p-6 md:block">
+          <div className="skeleton h-11 w-40 rounded-xl" />
+          <div className="mt-10 space-y-3">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-12 rounded-xl" />)}</div>
+        </div>
+        <div className="flex-1 p-8">
+          <div className="skeleton h-9 w-80 rounded-xl" />
+          <div className="skeleton mt-4 h-5 w-64 rounded-lg" />
+          <div className="mt-10 grid grid-cols-2 gap-5 sm:grid-cols-4">
+            {Array.from({ length: 8 }).map((_, i) => <div key={i} className="skeleton aspect-square rounded-xl" />)}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!settings.setupDone) {
+    return <Setup onDone={async (patch) => {
+      await saveSettings(patch);
+      sessionStorage.setItem("duka-unlocked", "yes");
+      setUnlocked(true);
+      toast(`Karibu, ${patch.owner ?? settings.owner}. The shelves are stocked.`, { tone: "success" });
+    }} />;
+  }
+  if (!unlocked) {
+    return <Unlock settings={settings} onUnlock={() => { sessionStorage.setItem("duka-unlocked", "yes"); setUnlocked(true); }} />;
+  }
+
+  const ctx: AppCtx = {
+    settings, products, sales, expenses,
+    go: setScreen, toast, saveSettings, refresh, addToSale,
+    openDrawer: setDrawer, openCamera: setCamera,
+    openPayment: () => setPaying(true),
+    highlightId,
+    lock: () => { sessionStorage.removeItem("duka-unlocked"); setUnlocked(false); },
+    handleScannedCode,
+  };
+
+  const lowCount = products.filter((p) => p.stock <= p.lowAt).length;
+  const hardware = [
+    { icon: ScanBarcode, label: "Scanner ready", ok: true },
+    { icon: Camera, label: support.camera ? "Camera available" : "No camera here", ok: support.camera },
+    { icon: Printer, label: settings.printerName || "Browser print", ok: true },
+  ];
+
+  return (
+    <div className="flex h-dvh overflow-hidden bg-paper">
+      {/* ---- Sidebar ---- */}
+      <aside className="hidden w-[76px] shrink-0 flex-col border-r border-line bg-paper md:flex xl:w-60">
+        <div className="flex items-center gap-3 px-5 pb-7 pt-6 xl:px-6">
+          <Logo size={40} />
+          <div className="hidden min-w-0 xl:block">
+            <p className="truncate text-[17px] font-bold leading-6">{settings.shopName}</p>
+            <p className="truncate text-[13px] leading-[18px] text-muted">{settings.location}</p>
+          </div>
+        </div>
+        <nav className="space-y-1 px-3" aria-label="Main">
+          {NAV.map((item) => (
+            <button key={item.id} onClick={() => setScreen(item.id)} aria-current={screen === item.id ? "page" : undefined}
+              title={item.label}
+              className={`relative flex h-12 w-full items-center gap-3 rounded-xl px-3.5 text-[15.5px] transition-colors xl:px-4 ${screen === item.id ? "font-semibold text-ink" : "text-muted hover:text-ink"}`}>
+              {screen === item.id && (
+                <>
+                  <motion.span layoutId="nav-surface" transition={{ type: "spring", stiffness: 420, damping: 36 }} className="absolute inset-0 rounded-xl bg-surface-2" />
+                  <motion.span layoutId="nav-marker" transition={{ type: "spring", stiffness: 420, damping: 36 }} className="absolute -left-3 top-1/2 h-6 w-[3.5px] -translate-y-1/2 rounded-full bg-accent" />
+                </>
+              )}
+              <item.icon size={21} strokeWidth={screen === item.id ? 2.1 : 1.8} className="relative shrink-0" />
+              <span className="relative hidden flex-1 text-left xl:block">{item.label}</span>
+              {item.id === "products" && lowCount > 0 && (
+                <span className="relative ml-auto hidden text-[13px] font-semibold text-warning xl:block" title={`${lowCount} running low`}>{lowCount}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+
+        <div className="mt-auto px-5 pb-5 xl:px-6">
+          <div className="hidden xl:block" aria-label="Hardware status">
+            {hardware.map((h) => (
+              <p key={h.label} className="flex items-center gap-2.5 py-1 text-[13px] text-muted">
+                <h.icon size={15} />
+                <span className="min-w-0 flex-1 truncate">{h.label}</span>
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${h.ok ? "bg-success" : "bg-line-strong"}`} />
+              </p>
+            ))}
+          </div>
+          <div className="mt-4 flex items-center gap-3 border-t border-line pt-4">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-accent-soft text-sm font-bold text-accent">
+              {settings.owner.charAt(0).toUpperCase()}
+            </span>
+            <span className="hidden min-w-0 flex-1 xl:block">
+              <span className="block truncate text-sm font-semibold leading-5">{settings.owner}</span>
+              <span className="block text-[12px] leading-4 text-muted">Works offline</span>
+            </span>
+            <button onClick={ctx.lock} aria-label="Lock the shop" title="Lock the shop"
+              className="hidden h-9 w-9 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink xl:grid"><Lock size={16} /></button>
+          </div>
+        </div>
+      </aside>
+
+      {/* ---- Content ---- */}
+      <main className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-3 border-b border-line px-5 py-3 md:hidden">
+          <Logo size={32} />
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-bold leading-5">{settings.shopName}</p>
+            <p className="truncate text-[12px] text-muted">{settings.location}</p>
+          </div>
+          <span className="flex items-center gap-1.5 text-[12px] font-medium text-muted"><span className="h-2 w-2 rounded-full bg-success" /> Scanner ready</span>
+        </div>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div key={screen} {...fadeRise} className="min-h-0 flex-1">
+            {screen === "sell" ? <Sell ctx={ctx} /> : (
+              <div className="h-full overflow-y-auto">
+                {screen === "products" && <Products ctx={ctx} />}
+                {screen === "reports" && <Reports ctx={ctx} />}
+                {screen === "settings" && <SettingsScreen ctx={ctx} />}
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </main>
+
+      {/* ---- Phone bottom bar, with scanning in the middle ---- */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 flex items-end justify-around border-t border-line bg-paper px-2 pb-[env(safe-area-inset-bottom)] pt-1.5 md:hidden" aria-label="Main">
+        {NAV.slice(0, 2).map((item) => (
+          <button key={item.id} onClick={() => setScreen(item.id)} aria-current={screen === item.id}
+            className={`flex h-14 w-16 flex-col items-center justify-center gap-0.5 rounded-xl text-[12px] font-medium ${screen === item.id ? "text-accent" : "text-muted"}`}>
+            <item.icon size={22} />{item.label}
+          </button>
+        ))}
+        <button aria-label="Scan with camera"
+          onClick={() => { setScreen("sell"); setCamera({ title: "Scan with camera", continuous: true, onCode: handleScannedCode }); }}
+          className="-mt-5 grid h-14 w-14 place-items-center rounded-full bg-accent text-white shadow-[var(--shadow-floating)]">
+          <ScanBarcode size={24} />
+        </button>
+        {NAV.slice(2).map((item) => (
+          <button key={item.id} onClick={() => setScreen(item.id)} aria-current={screen === item.id}
+            className={`flex h-14 w-16 flex-col items-center justify-center gap-0.5 rounded-xl text-[12px] font-medium ${screen === item.id ? "text-accent" : "text-muted"}`}>
+            <item.icon size={22} />{item.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* ---- Product flying to the basket ---- */}
+      {flying.map((f) => (
+        <motion.div key={f.id} className="pointer-events-none fixed z-[60] overflow-hidden rounded-xl border border-line-strong shadow-[var(--shadow-floating)]"
+          style={{ left: f.from.left, top: f.from.top, width: f.from.width, height: f.from.height }}
+          initial={{ x: 0, y: 0, scale: 1, opacity: 1 }}
+          animate={{ x: f.dx, y: f.dy, scale: 0.24, opacity: 0.55, borderRadius: 28 }}
+          transition={{ duration: 0.3, ease: EASE }}>
+          <Thumb product={f.product} className="h-full w-full text-[16px]" />
+        </motion.div>
+      ))}
+
+      <AnimatePresence>
+        {drawer && <ProductDrawer key="drawer" ctx={ctx} drawer={drawer} onClose={() => setDrawer(null)} />}
+        {paying && <PaymentDialog key="pay" ctx={ctx} onClose={() => setPaying(false)} />}
+        {camera && <CameraDialog key="camera" ctx={ctx} camera={camera} onClose={() => setCamera(null)} />}
+      </AnimatePresence>
+
+      {/* ---- Toasts ---- */}
+      <div className="pointer-events-none fixed bottom-24 right-4 z-[80] flex w-[min(380px,calc(100vw-32px))] flex-col gap-2.5 md:bottom-6 md:right-6" aria-live="polite">
+        <AnimatePresence>
+          {toasts.map((t) => (
+            <motion.div key={t.id} layout initial={{ opacity: 0, x: 40 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }}
+              transition={{ duration: 0.22, ease: EASE }}
+              className="pointer-events-auto flex items-start gap-3 rounded-2xl border border-line bg-paper p-4 shadow-[var(--shadow-floating)]">
+              {t.opts?.tone === "success" && <Check size={19} className="mt-0.5 shrink-0 text-success" />}
+              <div className="min-w-0 flex-1">
+                <p className="text-[15px] font-semibold leading-5">{t.title}</p>
+                {t.opts?.detail && <p className="mt-0.5 text-sm leading-5 text-muted">{t.opts.detail}</p>}
+                {t.opts?.onAction && (
+                  <button className="mt-2 text-sm font-semibold text-accent hover:text-accent-hover"
+                    onClick={() => { t.opts?.onAction?.(); setToasts((x) => x.filter((y) => y.id !== t.id)); }}>
+                    {t.opts.actionLabel ?? "Undo"}
+                  </button>
+                )}
+              </div>
+              <button aria-label="Dismiss" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted hover:bg-surface"><X size={15} /></button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+
+      <pre id="print-receipt" aria-hidden="true" />
+    </div>
+  );
+}
