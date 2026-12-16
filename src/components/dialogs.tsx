@@ -10,6 +10,7 @@ import { uid, type Category, type PaymentMethod, type Product, type SaleWithItem
 import { salesRepo, productsRepo } from "../lib/repositories";
 import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, whatsAppLink, type MpesaOutcome } from "../lib/hardware";
 import { downloadReceiptPdf } from "../lib/receiptPdf";
+import { formatReceiptNo, nextReceiptValue } from "../lib/receipts";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { createFrameDecoder } from "../lib/barcodeCamera";
 import { uploadPhoto } from "../lib/sync/photo";
@@ -67,10 +68,13 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   async function finish(payment: PaymentMethod, extra: Partial<SaleWithItems> = {}) {
     if (busy) return;
     setBusy(true);
+    // Taken from the highest receipt the shop knows about, so a sale made on
+    // the other counter pushes this one's numbering along instead of resetting it.
+    const receiptValue = nextReceiptValue(ctx.sales, ctx.settings.receiptCounter);
     const created = await salesRepo.create(
       {
         id: uid(),
-        receiptNo: `MM-${String(ctx.settings.receiptCounter).padStart(4, "0")}`,
+        receiptNo: formatReceiptNo(receiptValue),
         createdAt: Date.now(),
         subtotal: totals.subtotal, discount: totals.discount, vatIncluded: totals.vatIncluded, total: totals.total,
         payment, ...extra,
@@ -79,7 +83,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
         productId: l.product.id, name: l.product.name, price: l.product.price, cost: l.product.cost, qty: l.qty, vat: l.product.vat,
       })),
     );
-    await ctx.saveSettings({ receiptCounter: ctx.settings.receiptCounter + 1 });
+    await ctx.saveSettings({ receiptCounter: receiptValue + 1 });
     cart.clear();
     await ctx.refresh();
     setSale(created);

@@ -102,6 +102,12 @@ hidden by a clamp. Both sales exist in `stock_movements`, so the story is
 auditable, and counting the shelf and setting the count puts the two tills back
 in agreement.
 
+Receipt numbers are derived from the highest number the shop already knows about,
+including sales that arrived from the other counter, so the two tills continue
+each other's sequence instead of both printing MM-1043. Two sales made while both
+are offline can still share a number - nothing can prevent that without a
+connection - and the sale's own id stays unique regardless.
+
 ## Hardware
 
 - **Barcode scanners.** Most scanners are keyboards in disguise, so
