@@ -553,9 +553,9 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
 
               <h3 className="mt-12 font-semibold">Camera</h3>
               <Row title={support.camera ? "Camera available" : "No camera on this device"}
-                detail={support.barcodeDetector
-                  ? "This browser reads barcodes straight from the camera. Lovely for the phone at the counter."
-                  : "This browser can't decode barcodes itself - Chrome and Edge can. Typing a barcode always works."}>
+                detail={support.camera
+                  ? "Point it at the pack and the code is read on this device. Nothing leaves the machine."
+                  : "No camera here. A USB scanner, or typing the number, always works."}>
                 <Secondary onClick={() => ctx.openCamera({
                   title: "Test the camera", continuous: false,
                   onCode: (code) => { setScanTest({ code, avgGapMs: 0, format: guessFormat(code) }); return code; },

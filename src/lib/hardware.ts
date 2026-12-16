@@ -126,7 +126,10 @@ export const hardwareSupport = () => {
   const nav = navigator as AnyNavigator;
   return {
     camera: Boolean(navigator.mediaDevices?.getUserMedia),
-    barcodeDetector: "BarcodeDetector" in window,
+    // BarcodeDetector only exists on Android, ChromeOS and macOS, so the camera
+    // dialog falls back to ZXing in JavaScript. Any camera can therefore read a
+    // code; there is no browser left where picture-taking and decoding diverge.
+    barcodeDecoding: true,
     usb: Boolean(nav.usb),
     serial: Boolean(nav.serial),
     bluetooth: Boolean(nav.bluetooth),

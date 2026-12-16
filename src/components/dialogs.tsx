@@ -10,6 +10,7 @@ import { uid, type Category, type PaymentMethod, type Product, type SaleWithItem
 import { salesRepo, productsRepo } from "../lib/repositories";
 import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, whatsAppLink, type MpesaOutcome } from "../lib/hardware";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
+import { createFrameDecoder } from "../lib/barcodeCamera";
 import { useCart } from "../stores/cart";
 import {
   AnimatedMoney, Primary, Secondary, Thumb, Toggle, hintCls, inputCls, labelCls,
@@ -308,8 +309,6 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
 
 /* =========================== Camera scanner =========================== */
 
-interface DetectorLike { detect(source: CanvasImageSource): Promise<{ rawValue: string }[]> }
-
 /** The camera a shopkeeper picked is remembered per machine, not per shop. */
 const CAMERA_KEY = "duka.camera";
 function readStoredCamera(): string | null {
@@ -369,16 +368,15 @@ export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: Ca
         setHasTorch(Boolean(capabilities.torch));
         setState("ready");
 
-        const Detector = (window as unknown as { BarcodeDetector?: new (o: unknown) => DetectorLike }).BarcodeDetector;
-        if (!Detector) { setCanDecode(false); return; }
-        const detector = new Detector({ formats: ["ean_13", "ean_8", "upc_a", "code_128", "qr_code"] });
+        const decode = createFrameDecoder();
+        if (!decode) { setCanDecode(false); return; }
+        const element = video.current;
+        if (!element) return;
         timer = window.setInterval(async () => {
-          if (!video.current || video.current.readyState < 2) return;
-          try {
-            const found = await detector.detect(video.current);
-            if (found[0]) accept.current(found[0].rawValue);
-          } catch { /* a blurry frame is normal */ }
-        }, 130);
+          if (element.readyState < 2) return;
+          const code = await decode(element);
+          if (code) accept.current(code);
+        }, 140);
       } catch (err) {
         const name = (err as Error).name;
         // The remembered camera has gone away (unplugged, or the phone dropped
@@ -504,7 +502,7 @@ export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: Ca
         <div className="px-6 py-5">
           {state === "ready" && !canDecode && (
             <p className="mb-4 rounded-xl bg-surface px-4 py-3 text-sm leading-5 text-muted">
-              This browser can't read barcodes from the camera yet - Chrome and Edge can. Type the number under the barcode and you're away.
+              This camera opened, but this device can't read barcodes from it. Type the number under the barcode and you're away.
             </p>
           )}
           <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); accept.current(manual); setManual(""); }}>
