@@ -11,10 +11,11 @@
  * client_at is newer. A till with a wrong clock therefore cannot silently undo
  * work done on the other one, and re-sending the same batch changes nothing.
  */
-import { db } from "./db";
+import { db } from "./db.js";
+import { BadRequest } from "./http.js";
 import {
   PUSH_ORDER, TABLES, rowFromDb, rowToDb, type ChangesKey, type TableSpec,
-} from "./sync-schema";
+} from "./sync-schema.js";
 
 /** Rows per table per batch. Small enough for one serverless invocation. */
 export const BATCH_LIMIT = 500;
@@ -56,6 +57,9 @@ export interface PushResult {
   cursor: number;
 }
 
+/** Columns the server owns; a till may never set them directly. */
+const BOOKKEEPING = new Set(["id", "client_at", "device_id", "deleted"]);
+
 export async function push(deviceId: string, changes: Changes): Promise<PushResult> {
   const sql = db();
   const applied: Partial<Record<ChangesKey, number>> = {};
@@ -70,20 +74,48 @@ export async function push(deviceId: string, changes: Changes): Promise<PushResu
 
     for (const row of rows.slice(0, BATCH_LIMIT)) {
       const { columns, values } = rowToDb(spec, row, deviceId);
-      const placeholders = values.map((_, i) => `$${i + 1}`).join(", ");
-      const assignments = columns
-        .filter((column) => column !== "id")
-        .map((column) => `${column} = excluded.${column}`)
-        .join(", ");
+      const fields = columns
+        .map((column, i) => [column, values[i]] as const)
+        .filter(([column]) => !BOOKKEEPING.has(column));
 
-      // The guard is the whole point: an older edit never overwrites a newer one.
-      await sql.query(
-        `insert into ${spec.table} (${columns.join(", ")}) values (${placeholders})
-         on conflict (id) do update set ${assignments}
-         where excluded.client_at > ${spec.table}.client_at`,
-        values,
-      );
-      applied[key]! += 1;
+      const clientAt = new Date(Number(row.clientAt ?? Date.now()));
+      const deleted = row.deleted === true;
+      const id = String(row.id);
+
+      // Update first, only for the columns the till mentioned, and only when the
+      // stored row is older. This is the guard that stops a slow till from
+      // undoing work done on the other one.
+      const assignments = fields.map(([column], i) => `${column} = $${i + 5}`).join(", ");
+      const updated = (await sql.query(
+        `update ${spec.table} set ${assignments}, client_at = $1, device_id = $2, deleted = $3
+         where id = $4 and client_at < $1 returning 1`,
+        [clientAt, deviceId, deleted, id, ...fields.map(([, value]) => value)],
+      )) as unknown[];
+
+      if (updated.length) {
+        applied[key]! += 1;
+        continue;
+      }
+
+      // Nothing was older, so this is either a row the shop has never seen or
+      // one that is already newer here. Try to add it; do nothing covers the
+      // second case, and a tombstone for an unknown row is not an error.
+      try {
+        const inserted = (await sql.query(
+          `insert into ${spec.table} (id${fields.length ? ", " + fields.map(([column]) => column).join(", ") : ""}, client_at, device_id, deleted)
+           values ($1${fields.map((_, i) => `, $${i + 2}`).join("")}, $${fields.length + 2}, $${fields.length + 3}, $${fields.length + 4})
+           on conflict (id) do nothing returning 1`,
+          [id, ...fields.map(([, value]) => value), clientAt, deviceId, deleted],
+        )) as unknown[];
+        if (inserted.length) applied[key]! += 1;
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code === "23502" && deleted) continue; // delete of a row nobody ever pushed
+        if (code === "23502") {
+          throw new BadRequest(`${spec.table} row ${id} is missing a required column`);
+        }
+        throw error;
+      }
     }
   }
 

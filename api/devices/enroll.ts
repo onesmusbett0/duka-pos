@@ -7,8 +7,8 @@
  * the device; the database keeps only its hash.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { enroll } from "../../server/auth";
-import { readJson, fail, send } from "../../server/http";
+import { enroll } from "../../server/auth.js";
+import { readJson, fail, send } from "../../server/http.js";
 
 interface Body {
   code?: string;

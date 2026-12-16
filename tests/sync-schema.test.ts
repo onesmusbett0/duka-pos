@@ -78,6 +78,20 @@ describe("sync column mapping", () => {
     expect(columns).not.toContain("change");
   });
 
+  it("leaves out fields the till did not mention, so defaults and stored values stand", () => {
+    const { columns } = rowToDb(TABLES.products, { id: "p2", name: "Salt 1kg" }, "device-1");
+    expect(columns).toContain("name");
+    expect(columns).not.toContain("price");
+    expect(columns).not.toContain("stock");
+    expect(columns).not.toContain("photo_url");
+    // The bookkeeping still travels, because the guard needs it.
+    expect(columns.slice(-3)).toEqual(["client_at", "device_id", "deleted"]);
+  });
+
+  it("refuses a row with no id", () => {
+    expect(() => rowToDb(TABLES.products, { name: "No id" }, "device-1")).toThrow(/no id/);
+  });
+
   it("pushes parents before children", () => {
     expect(PUSH_ORDER.indexOf("sales")).toBeLessThan(PUSH_ORDER.indexOf("saleItems"));
     expect(PUSH_ORDER.indexOf("products")).toBeLessThan(PUSH_ORDER.indexOf("stockMovements"));

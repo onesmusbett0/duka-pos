@@ -5,9 +5,9 @@
  * every table at once, so one request keeps the whole shop in step.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { requireDevice } from "../../server/auth";
-import { fail, send } from "../../server/http";
-import { BATCH_LIMIT, pull } from "../../server/sync";
+import { requireDevice } from "../../server/auth.js";
+import { fail, send } from "../../server/http.js";
+import { BATCH_LIMIT, pull } from "../../server/sync.js";
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   try {

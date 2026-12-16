@@ -13,7 +13,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { db } from "./db";
+import { db } from "./db.js";
 
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");

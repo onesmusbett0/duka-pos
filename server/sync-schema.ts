@@ -108,18 +108,28 @@ export function fromDb(value: unknown, type: ColumnType): unknown {
   }
 }
 
-/** One row as the app has it -> one row as Postgres wants it. */
+/** One row as the app has it -> one row as Postgres wants it.
+ *
+ * A field the app did not mention is left out of the statement entirely, so it
+ * keeps its existing value on an update and falls back to its column default on
+ * an insert. Sending an explicit null instead would trip the NOT NULL columns.
+ * The sync bookkeeping always travels.
+ */
 export function rowToDb(spec: TableSpec, row: Record<string, unknown>, deviceId: string) {
-  const values: unknown[] = [row.id];
-  const columns = ["id"];
+  if (row.id === undefined || row.id === null || row.id === "") {
+    throw new Error(`${spec.table} row has no id`);
+  }
+
+  const columns: string[] = [];
+  const values: unknown[] = [];
   for (const [key, type] of Object.entries(spec.columns)) {
-    if (key === "id") continue;
-    columns.push(columnName(key, spec));
-    // settings.data travels as an object but is stored as jsonb text; the driver
-    // binds an object for jsonb, and a string for a text column.
     const raw = row[key];
+    if (raw === undefined) continue;
+    columns.push(columnName(key, spec));
+    // settings.data travels as an object but is stored as jsonb.
     values.push(spec.table === "settings" && key === "data" ? (raw ?? {}) : toDb(raw, type));
   }
+
   columns.push("client_at", "device_id", "deleted");
   values.push(new Date(Number(row.clientAt ?? Date.now())), deviceId, row.deleted === true);
   return { columns, values };

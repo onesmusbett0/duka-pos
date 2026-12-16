@@ -7,8 +7,8 @@
  * to notice a misconfigured server before it tries to sync a day of sales.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { db } from "../server/db";
-import { fail, send } from "../server/http";
+import { db } from "../server/db.js";
+import { fail, send } from "../server/http.js";
 
 export default async function handler(_req: IncomingMessage, res: ServerResponse) {
   try {

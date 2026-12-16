@@ -6,7 +6,7 @@
  * here, once, instead of in every endpoint.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Unauthorized } from "./auth";
+import { Unauthorized } from "./auth.js";
 
 export class BadRequest extends Error {}
 

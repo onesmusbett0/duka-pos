@@ -5,9 +5,9 @@
  * from the token, never from the body, so a till cannot write as another one.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { requireDevice } from "../../server/auth";
-import { readJson, fail, send } from "../../server/http";
-import { push, type Changes } from "../../server/sync";
+import { requireDevice } from "../../server/auth.js";
+import { readJson, fail, send } from "../../server/http.js";
+import { push, type Changes } from "../../server/sync.js";
 
 interface Body {
   changes?: Changes;
