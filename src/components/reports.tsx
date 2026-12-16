@@ -8,6 +8,7 @@ import { kes } from "../lib/money";
 import { hashPasscode, uid, verifyPasscode, type SaleWithItems } from "../lib/db";
 import { expensesRepo, exportBackup, importBackup, resetDemoData } from "../lib/repositories";
 import { beep, connectPrinter, directPrinter, hardwareSupport, receiptText } from "../lib/hardware";
+import { downloadReceiptPdf } from "../lib/receiptPdf";
 import { useBarcodeScanner, guessFormat, type ScanEvent } from "../hooks/useBarcodeScanner";
 import { Modal } from "./dialogs";
 import {
@@ -568,13 +569,16 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                   ? `${s.printerName} is your receipt printer, printing directly over ESC/POS.`
                   : "Right now receipts go through your browser's print dialog, which works everywhere."}{" "}
                 {!support.usb && !support.serial && !support.bluetooth && "Direct printing works in Chrome or Edge, so we'll keep using the browser here."}{" "}
-                The receipt already asks for {s.paperWidth}mm paper, so just pick that roll in the dialog.
+                The receipt asks for {s.paperWidth}mm paper, so pick that roll in the dialog. Making a file?
+                Choose "Save as PDF" - Windows' "Microsoft Print to PDF" only knows Letter and A4, so the
+                receipt ends up small in the corner of a full sheet.
               </p>
               <div className="mt-5 flex flex-wrap gap-3">
                 {support.usb && <Secondary onClick={() => connect("usb")}><Usb size={17} /> Connect USB printer</Secondary>}
                 {support.serial && <Secondary onClick={() => connect("serial")}><Printer size={17} /> Connect serial</Secondary>}
                 {support.bluetooth && <Secondary onClick={() => connect("bluetooth")}><Bluetooth size={17} /> Bluetooth printer</Secondary>}
                 <Secondary onClick={() => directPrinter.print(sampleSale, s)}><Printer size={17} /> Print test receipt</Secondary>
+                <Secondary onClick={() => downloadReceiptPdf(sampleSale, s)}><Download size={17} /> Save test as PDF</Secondary>
                 {s.printerName && (
                   <button className="px-2 text-sm font-medium text-muted hover:text-ink"
                     onClick={() => ctx.saveSettings({ printerName: "" })}>Disconnect</button>

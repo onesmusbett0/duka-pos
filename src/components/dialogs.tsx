@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  Banknote, Camera, Check, ChevronDown, CreditCard, Flashlight, ImagePlus,
+  Banknote, Camera, Check, ChevronDown, CreditCard, Download, Flashlight, ImagePlus,
   MessageCircle, Printer, RefreshCw, ScanLine, Smartphone, X,
 } from "lucide-react";
 import { backdropMotion, dialogMotion, drawerMotion, EASE } from "../lib/motion";
@@ -9,6 +9,7 @@ import { cartTotals, kes, marginPercent } from "../lib/money";
 import { uid, type Category, type PaymentMethod, type Product, type SaleWithItems } from "../lib/db";
 import { salesRepo, productsRepo } from "../lib/repositories";
 import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, whatsAppLink, type MpesaOutcome } from "../lib/hardware";
+import { downloadReceiptPdf } from "../lib/receiptPdf";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { createFrameDecoder } from "../lib/barcodeCamera";
 import { useCart } from "../stores/cart";
@@ -128,6 +129,11 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                     <MessageCircle size={18} /> WhatsApp
                   </a>
                 </div>
+                {/* A PDF keeps the roll's width, which no printer driver can promise. */}
+                <button onClick={() => downloadReceiptPdf(sale, ctx.settings)}
+                  className="inline-flex items-center justify-center gap-2 self-center rounded-lg px-3 py-1.5 text-sm font-medium text-muted transition-colors hover:text-ink">
+                  <Download size={15} /> Save as PDF
+                </button>
               </div>
             </motion.div>
           </div>
