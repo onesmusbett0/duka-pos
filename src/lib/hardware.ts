@@ -88,10 +88,12 @@ export function receiptText(sale: SaleWithItems, shop: Settings): string {
     line(`Receipt ${sale.receiptNo}`, ""),
     when,
     "-".repeat(width),
-    ...sale.items.flatMap((i) => [
-      i.name.slice(0, width),
-      line(`  ${i.qty} x ${kes(i.price)}`, kes(i.price * i.qty)),
-    ]),
+    ...sale.items.flatMap((i) => {
+      // One line per item: name, then "qty x price" - price only, not a second amount.
+      const suffix = ` ${i.qty} x ${kes(i.price)}`;
+      const name = i.name.length > width - suffix.length ? `${i.name.slice(0, width - suffix.length)}…` : i.name;
+      return [`${name.slice(0, width)}`];
+    }),
     "-".repeat(width),
     line("Subtotal", kes(sale.subtotal)),
     ...(sale.discount ? [line("Discount", `-${kes(sale.discount)}`)] : []),
