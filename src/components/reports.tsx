@@ -484,30 +484,34 @@ function PaymentsPanel() {
   const [shop, setShop] = useState<ShopPayments | null>(null);
   const [keys, setKeys] = useState<DarajaStatus | null>(null);
   const [paired, setPaired] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [setupCode, setSetupCode] = useState("");
   const [form, setForm] = useState<DarajaInput>(EMPTY_DARAJA_FORM);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState<"save" | "test" | "remove" | null>(null);
   const [note, setNote] = useState<{ text: string; ok: boolean } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
+  const authCode = setupCode.trim();
   const formHasKeys = Boolean(form.shortcode || form.consumerKey || form.consumerSecret || form.passkey);
   const formReady = /^\d{5,8}$/.test(form.shortcode)
     && Boolean(form.consumerKey.trim() && form.consumerSecret.trim() && form.passkey.trim());
 
-  async function check() {
+  async function check(code = "") {
     setChecking(true);
     setNote(null);
     refreshPaymentCheck();
     const [payments, connected] = await Promise.all([shopPayments(), isPaired()]);
     setShop(payments);
     setPaired(connected);
-    if (connected) {
-      try { setKeys(await darajaStatus()); }
+    if (connected || code.trim()) {
+      try { setKeys(await darajaStatus(code.trim() || undefined)); }
       catch (error) { setKeys(null); setNote({ text: (error as Error).message, ok: false }); }
     } else {
       setKeys(null);
     }
     setChecking(false);
+    setLoaded(true);
   }
   useEffect(() => { void check(); }, []);
 
@@ -527,7 +531,7 @@ function PaymentsPanel() {
         consumerKey: form.consumerKey.trim(),
         consumerSecret: form.consumerSecret.trim(),
         passkey: form.passkey.trim(),
-      });
+      }, authCode || undefined);
       setKeys(result.status);
       setForm(EMPTY_DARAJA_FORM);
       setConfirmRemove(false);
@@ -543,11 +547,11 @@ function PaymentsPanel() {
   async function testKeys() {
     if (busy) return;
     if (formHasKeys && !formReady) {
-      setNote({ text: "Fill in every Safaricom field to test these keys, or clear them to test the saved ones.", ok: false });
+      setNote({ text: "Fill all five fields to test these keys, or clear them to test the saved ones.", ok: false });
       return;
     }
-    if (!formHasKeys && !keys?.stored) {
-      setNote({ text: "No Safaricom keys are saved yet.", ok: false });
+    if (!formHasKeys && !keys?.stored && !paired && !authCode) {
+      setNote({ text: "Pair this till or enter the shop setup code first.", ok: false });
       return;
     }
     setBusy("test");
@@ -559,7 +563,7 @@ function PaymentsPanel() {
         consumerKey: form.consumerKey.trim(),
         consumerSecret: form.consumerSecret.trim(),
         passkey: form.passkey.trim(),
-      } : undefined);
+      } : undefined, authCode || undefined);
       setNote({ text: result.message, ok: true });
     } catch (error) {
       setNote({ text: (error as Error).message, ok: false });
@@ -573,7 +577,7 @@ function PaymentsPanel() {
     setBusy("remove");
     setNote(null);
     try {
-      const result = await removeDarajaKeys();
+      const result = await removeDarajaKeys(authCode || undefined);
       setKeys(result.status);
       setConfirmRemove(false);
       setNote({ text: result.message, ok: true });
@@ -589,168 +593,121 @@ function PaymentsPanel() {
   const statusTitle = !shop
     ? "Checking..."
     : !shop.reachable
-      ? "Could not reach the shop's server"
+      ? "Server unreachable"
       : !shop.configured
         ? "Not connected"
         : provider === "daraja"
-          ? (shop.mode === "live" ? "Safaricom M-Pesa is live" : "Safaricom M-Pesa is in sandbox mode")
-          : (shop.mode === "live" ? "Paystack is live" : "Paystack is in test mode");
+          ? (shop.mode === "live" ? "Safaricom M-Pesa - live" : "Safaricom M-Pesa - sandbox")
+          : (shop.mode === "live" ? "Paystack - live" : "Paystack - test");
+  const statusNote = !shop
+    ? ""
+    : !shop.reachable
+      ? "Can't reach the shop's server."
+      : !shop.configured
+        ? "No provider set up. M-Pesa payments are confirmed by hand."
+        : provider === "daraja"
+          ? (shop.mode === "live" ? "Payments go straight to your Till." : "Test mode. No real money moves.")
+          : (shop.mode === "live" ? "Payments go through Paystack, not straight to your Till." : "Test mode. No real money moves.");
 
   return (
-    <div className="max-w-2xl">
+    <div className="max-w-2xl space-y-5">
       <h2 className="text-[20px] font-semibold">Online payments</h2>
-      <p className="mt-3 leading-6 text-muted">
-        When M-Pesa is connected, the customer gets the usual prompt on their own phone and enters their PIN. No payment
-        window opens on the till and this browser never sees an account key - the shop's server holds it and asks the
-        provider to send the request.
-      </p>
 
       {shop && (
-        <div className="mt-7 rounded-2xl bg-surface p-6">
+        <div className="rounded-2xl bg-surface p-5">
           <div className="flex items-center gap-3">
             {shop.configured ? <Check size={22} className="text-success" /> : <CloudOff size={22} className="text-warning" />}
             <p className="font-semibold">{statusTitle}</p>
+            <Secondary className="ml-auto" onClick={() => check(authCode)} disabled={checking}>
+              <RefreshCw size={16} /> {checking ? "Checking..." : "Refresh"}
+            </Secondary>
           </div>
-          <p className="mt-2 text-[15px] leading-6 text-muted">
-            {!shop.reachable
-              ? "Check this till's internet connection and try again. Nothing is lost: the till still sells, and M-Pesa can be confirmed by hand."
-              : !shop.configured
-                ? "No Safaricom Daraja keys are saved and the shop's server has no Paystack key, so the M-Pesa tile asks you to confirm the Till payment by hand. Everything else works exactly as before."
-                : provider === "daraja"
-                  ? (shop.mode === "live"
-                    ? "Real money moves. The prompt shows the shop's registered business name and pays straight into its Till. Each online M-Pesa sale keeps the M-Pesa code and the Daraja reference."
-                    : "Safaricom's sandbox does not move real money. Use the test phone number from the Daraja portal to try it safely.")
-                  : (shop.mode === "live"
-                    ? "Real money moves through Paystack because no Safaricom keys are saved. Each online M-Pesa sale stores the M-Pesa code and the Paystack reference, so it can be traced later."
-                    : "No real money moves while Paystack is in test mode. Try it with 0710 000 000, which Paystack approves without asking for a PIN.")}
+          <p className="mt-2 text-sm text-muted">{statusNote}</p>
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-line bg-paper p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[18px] font-semibold">Safaricom Daraja</h3>
+          {keys?.stored && (
+            <span className="flex items-center gap-1.5 rounded-full bg-surface px-3 py-1 text-sm">
+              <Check size={15} className={keys.configured ? "text-success" : "text-warning"} />
+              Till {keys.shortcode} - {keys.environment === "live" ? "Live" : "Sandbox"}
+            </span>
+          )}
+        </div>
+        {keys?.stored && !keys.credentialsKey && (
+          <p className="mt-2 text-sm font-medium text-warning">
+            DARAJA_CREDENTIALS_KEY is missing on Vercel. Add it, redeploy, then enter the keys again.
           </p>
-          <Secondary className="mt-5" onClick={check} disabled={checking}>
-            <RefreshCw size={16} /> {checking ? "Checking..." : "Check again"}
+        )}
+
+        {loaded && !paired && (
+          <div className="mt-4">
+            <label className={labelCls} htmlFor="daraja-setup-code">Shop setup code</label>
+            <input id="daraja-setup-code" type="password" autoComplete="off" spellCheck={false} value={setupCode}
+              onChange={(e) => setSetupCode(e.target.value)}
+              onBlur={() => { if (authCode) void check(authCode); }}
+              placeholder="Needed to change keys from an unpaired till" className={`${inputCls} font-mono`} />
+          </div>
+        )}
+
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div>
+            <span className={labelCls}>Environment</span>
+            <Segmented value={form.environment} onChange={(v) => setForm({ ...form, environment: v })} layoutKey="daraja-env"
+              options={[{ value: "sandbox", label: "Sandbox" }, { value: "live", label: "Live" }]} />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="daraja-till">Till number</label>
+            <input id="daraja-till" inputMode="numeric" autoComplete="off" value={form.shortcode}
+              onChange={(e) => setForm({ ...form, shortcode: e.target.value.replace(/\D/g, "").slice(0, 8) })}
+              placeholder="e.g. 174379" className={`${inputCls} tnum font-mono`} />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelCls} htmlFor="daraja-key">Consumer key</label>
+            <input id="daraja-key" autoComplete="off" spellCheck={false} value={form.consumerKey}
+              onChange={(e) => setForm({ ...form, consumerKey: e.target.value })}
+              placeholder="From Safaricom's Daraja portal" className={`${inputCls} font-mono text-sm`} />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelCls} htmlFor="daraja-secret">Consumer secret</label>
+            <input id="daraja-secret" type="password" autoComplete="off" spellCheck={false} value={form.consumerSecret}
+              onChange={(e) => setForm({ ...form, consumerSecret: e.target.value })}
+              placeholder="From Safaricom's Daraja portal" className={`${inputCls} font-mono text-sm`} />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelCls} htmlFor="daraja-passkey">Passkey</label>
+            <input id="daraja-passkey" type="password" autoComplete="off" spellCheck={false} value={form.passkey}
+              onChange={(e) => setForm({ ...form, passkey: e.target.value })}
+              placeholder="From Safaricom's Daraja portal" className={`${inputCls} font-mono text-sm`} />
+          </div>
+        </div>
+        {note && <p className={`mt-4 text-sm font-medium ${note.ok ? "text-success" : "text-danger"}`} role="status">{note.text}</p>}
+        <div className="mt-5 flex flex-wrap gap-3">
+          <Primary onClick={saveKeys} disabled={!formReady || busy !== null}>
+            <Lock size={16} /> {busy === "save" ? "Saving..." : keys?.stored ? "Replace keys" : "Save keys"}
+          </Primary>
+          <Secondary onClick={testKeys} disabled={busy !== null || (formHasKeys && !formReady)}>
+            <RefreshCw size={16} /> {busy === "test" ? "Testing..." : "Test"}
           </Secondary>
         </div>
-      )}
-
-      <div className="mt-7 rounded-2xl border border-line bg-paper p-6">
-        <div className="flex items-center gap-3">
-          <Lock size={20} className={keys?.configured ? "text-success" : "text-muted"} />
-          <h3 className="text-[18px] font-semibold">Safaricom Daraja (straight to your Till)</h3>
-        </div>
-        <p className="mt-2 text-[15px] leading-6 text-muted">
-          With your own Daraja keys, customers get Safaricom's normal M-Pesa prompt with your shop's name on it, and the
-          money goes into your Till. No Paystack in between.
-        </p>
-
-        {!paired ? (
-          <p className="mt-4 rounded-xl bg-surface p-4 text-[15px] leading-6 text-muted">
-            Pair this till first in Settings, then Two tills. After that you can add or change the shop's Safaricom keys
-            here. A paired till is needed because only the shop's server may hold these keys.
-          </p>
-        ) : (
-          <>
-            {keys && (
-              <div className="mt-5 rounded-xl bg-surface p-4">
-                <p className="flex items-center gap-2 font-medium">
-                  {keys.stored
-                    ? <Check size={18} className={keys.configured ? "text-success" : "text-warning"} />
-                    : <CloudOff size={18} className="text-muted" />}
-                  {keys.stored
-                    ? `Keys saved for Till ${keys.shortcode ?? ""} (${keys.environment === "live" ? "Live" : "Sandbox"})`
-                    : "No Safaricom keys saved yet"}
-                </p>
-                {keys.stored && !keys.credentialsKey && (
-                  <p className="mt-2 text-sm leading-5 text-warning">
-                    This deployment is missing DARAJA_CREDENTIALS_KEY, so the saved keys cannot be opened. Add that value
-                    on Vercel, redeploy, and enter the keys again.
-                  </p>
-                )}
-                {keys.stored && keys.configured && (
-                  <p className="mt-1 text-sm text-muted">These keys are locked on the shop's server and are never shown again.</p>
-                )}
-              </div>
-            )}
-
-            <div className="mt-5">
-              <h4 className="font-semibold">{keys?.stored ? "Replace the saved keys" : "Add Safaricom keys"}</h4>
-              <p className="mt-1 text-sm leading-5 text-muted">
-                Fill these in only when you are adding or replacing them. They are sent once to the shop's server, sealed
-                there, and never kept in this browser, backups or sync.
-              </p>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                <div>
-                  <span className={labelCls}>Environment</span>
-                  <Segmented value={form.environment} onChange={(v) => setForm({ ...form, environment: v })} layoutKey="daraja-env"
-                    options={[{ value: "sandbox", label: "Sandbox" }, { value: "live", label: "Live" }]} />
-                </div>
-                <div>
-                  <label className={labelCls} htmlFor="daraja-till">Till number</label>
-                  <input id="daraja-till" inputMode="numeric" autoComplete="off" value={form.shortcode}
-                    onChange={(e) => setForm({ ...form, shortcode: e.target.value.replace(/\D/g, "").slice(0, 8) })}
-                    placeholder="e.g. 174379" className={`${inputCls} tnum font-mono`} />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className={labelCls} htmlFor="daraja-key">Consumer key</label>
-                  <input id="daraja-key" autoComplete="off" spellCheck={false} value={form.consumerKey}
-                    onChange={(e) => setForm({ ...form, consumerKey: e.target.value })}
-                    placeholder="From Safaricom's Daraja portal" className={`${inputCls} font-mono text-sm`} />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className={labelCls} htmlFor="daraja-secret">Consumer secret</label>
-                  <input id="daraja-secret" type="password" autoComplete="off" spellCheck={false} value={form.consumerSecret}
-                    onChange={(e) => setForm({ ...form, consumerSecret: e.target.value })}
-                    placeholder="From Safaricom's Daraja portal" className={`${inputCls} font-mono text-sm`} />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className={labelCls} htmlFor="daraja-passkey">Passkey</label>
-                  <input id="daraja-passkey" type="password" autoComplete="off" spellCheck={false} value={form.passkey}
-                    onChange={(e) => setForm({ ...form, passkey: e.target.value })}
-                    placeholder="From Safaricom's Daraja portal" className={`${inputCls} font-mono text-sm`} />
-                </div>
-              </div>
-              {note && <p className={`mt-4 text-sm font-medium ${note.ok ? "text-success" : "text-danger"}`} role="status">{note.text}</p>}
-              <div className="mt-5 flex flex-wrap gap-3">
-                <Primary onClick={saveKeys} disabled={!formReady || busy !== null}>
-                  <Lock size={16} /> {busy === "save" ? "Saving..." : keys?.stored ? "Replace keys" : "Save keys"}
-                </Primary>
-                <Secondary onClick={testKeys} disabled={busy !== null || (!formHasKeys && !keys?.stored)}>
-                  <RefreshCw size={16} /> {busy === "test" ? "Testing..." : "Test with Safaricom"}
-                </Secondary>
-              </div>
-              {keys?.stored && (
-                confirmRemove ? (
-                  <div className="mt-5 flex flex-wrap items-center gap-3 rounded-xl bg-surface p-4">
-                    <p className="text-sm font-medium">Remove the Safaricom keys? The shop will fall back to Paystack if it has a key.</p>
-                    <Primary onClick={removeKeys} disabled={busy !== null}>{busy === "remove" ? "Removing..." : "Yes, remove them"}</Primary>
-                    <Secondary onClick={() => setConfirmRemove(false)} disabled={busy !== null}>Keep them</Secondary>
-                  </div>
-                ) : (
-                  <button className="mt-5 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
-                    onClick={() => setConfirmRemove(true)}>
-                    Remove Safaricom keys
-                  </button>
-                )
-              )}
-              <p className="mt-5 text-[13px] leading-5 text-muted">
-                Testing checks the Consumer Key and Secret with Safaricom. The Till number and Passkey are proven when the
-                first real prompt is sent, so testing never charges anyone. Your keys are sealed with a private value that
-                only this shop's server holds; a backup file or another till never includes them.
-              </p>
+        {keys?.stored && (
+          confirmRemove ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-surface p-4">
+              <p className="text-sm font-medium">Remove the saved keys?</p>
+              <Primary onClick={removeKeys} disabled={busy !== null}>{busy === "remove" ? "Removing..." : "Yes, remove"}</Primary>
+              <Secondary onClick={() => setConfirmRemove(false)} disabled={busy !== null}>Keep</Secondary>
             </div>
-          </>
+          ) : (
+            <button className="mt-4 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
+              onClick={() => setConfirmRemove(true)}>
+              Remove keys
+            </button>
+          )
         )}
+        <p className="mt-4 text-[13px] text-muted">Keys are stored only on the shop's server and never shown again.</p>
       </div>
-
-      <p className="mt-6 text-[13px] leading-5 text-muted">
-        Paystack is still available on the shop's server. When Safaricom keys are saved they are used first; Paystack is
-        the fallback. Paystack's prompt shows Paystack's name rather than the shop's, and the money settles into the
-        shop's Paystack account rather than straight to the Till. A customer who would rather pay the Till directly can
-        always be confirmed by hand.
-      </p>
-      {shop?.reachable && !shop.configured && (
-        <p className="mt-3 text-[15px] leading-6 text-muted">
-          Add PAYSTACK_SECRET_KEY to this project's environment on Vercel and redeploy if you want Paystack as the
-          fallback. It is a server value, so it never reaches a browser.
-        </p>
-      )}
     </div>
   );
 }
