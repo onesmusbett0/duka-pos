@@ -930,7 +930,7 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                   <>
                     <ScanBarcode size={34} strokeWidth={1.4} className="mx-auto text-muted" />
                     <p className="mt-3 font-semibold">Scan any barcode now</p>
-                    <p className="mx-auto mt-1 max-w-[400px] text-sm leading-5 text-muted">You don't need to click anything first. Duka recognises a scanner by how fast it types.</p>
+                    <p className="mx-auto mt-1 max-w-[400px] text-sm text-muted">Just scan. Duka reads it fast.</p>
                   </>
                 )}
               </div>
@@ -943,7 +943,7 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                 </button>
               </div>
               <p className="mt-5 max-w-[560px] text-[15px] leading-6 text-muted">
-                Setting one up is simple: pair a Bluetooth scanner the way you'd pair a keyboard, or set a USB scanner to keyboard (HID) mode. EAN-13, UPC-A, Code 128 and QR all work.
+                Pair it like a keyboard: Bluetooth scanners just connect, or set a USB scanner to keyboard (HID) mode. EAN-13, UPC-A, Code 128 and QR all work.
               </p>
               <div className="mt-3">
                 <Row title="Beep when something scans" detail="A soft tick of confirmation. Easy to switch off.">
@@ -958,8 +958,8 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
               <h3 className="mt-12 font-semibold">Camera</h3>
               <Row title={support.camera ? "Camera available" : "No camera on this device"}
                 detail={support.camera
-                  ? "Point it at the pack and the code is read on this device. Nothing leaves the machine."
-                  : "No camera here. A USB scanner, or typing the number, always works."}>
+                  ? "Point it at the product. The code is read here and nothing leaves your phone."
+                  : "No camera here. A USB scanner, or typing the number, works."}>
                 <Secondary onClick={() => ctx.openCamera({
                   title: "Test the camera", continuous: false,
                   onCode: (code) => { setScanTest({ code, avgGapMs: 0, format: guessFormat(code) }); return code; },
@@ -969,12 +969,10 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
               <h3 className="mt-12 font-semibold">Printer</h3>
               <p className="mt-1.5 max-w-[560px] text-[15px] leading-6 text-muted">
                 {s.printerName
-                  ? `${s.printerName} is your receipt printer, printing directly over ESC/POS.`
-                  : "Right now receipts go through your browser's print dialog, which works everywhere."}{" "}
-                {!support.usb && !support.serial && !support.bluetooth && "Direct printing works in Chrome or Edge, so we'll keep using the browser here."}{" "}
-                The receipt asks for {s.paperWidth}mm paper, so pick that roll in the dialog. Making a file?
-                Choose "Save as PDF" - Windows' "Microsoft Print to PDF" only knows Letter and A4, so the
-                receipt ends up small in the corner of a full sheet.
+                  ? `${s.printerName} prints directly over ESC/POS.`
+                  : "Receipts go through your browser's print dialog, which works everywhere."}{" "}
+                {!support.usb && !support.serial && !support.bluetooth && "Direct printing works in Chrome or Edge."}{" "}
+                Pick the {s.paperWidth}mm roll. To save a file, choose "Save as PDF" - Windows' "Microsoft Print to PDF" only knows Letter and A4.
               </p>
               <div className="mt-5 flex flex-wrap gap-3">
                 {support.usb && <Secondary onClick={() => connect("usb")}><Usb size={17} /> Connect USB printer</Secondary>}
@@ -1005,11 +1003,8 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
           {panel === "backup" && (
             <div className="max-w-xl">
               <h2 className="text-[20px] font-semibold">Backup and restore</h2>
-              <p className="mt-3 leading-6 text-muted">
-                Your whole shop - products, sales, stock - lives in this browser, which is why Duka works without
-                internet. If this till is paired with the shop, the same data is shared with your other counter
-                too, but a backup file is still worth keeping: clearing this browser's data would clear this
-                till's copy.
+              <p className="mt-3 text-[15px] text-muted">
+Products, sales and stock live in this browser, so Duka works without internet. Pairing shares them with your other counter, but a backup file is worth keeping: clearing this browser's data clears this till's copy.
               </p>
               <p className={`mt-5 font-medium ${backupDays === null || backupDays > 7 ? "text-warning" : "text-success"}`}>
                 {backupDays === null ? "No backup yet." : backupDays === 0 ? "Backed up today. Nicely done." : `Last backup: ${backupDays} ${backupDays === 1 ? "day" : "days"} ago.`}
@@ -1028,11 +1023,11 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                 }} />
               </div>
 
-              <h3 className="mt-14 font-semibold">Start over with the demo shop</h3>
-              <p className="mt-1.5 text-[15px] leading-6 text-muted">Replaces products and sales with the original Mwangi Mart demo. Your passcode and shop name stay.</p>
+              <h3 className="mt-12 font-semibold">Start over with the demo shop</h3>
+              <p className="mt-1.5 text-[15px] text-muted">Replaces products and sales with the Mwangi Mart demo. Your passcode and shop name stay.</p>
               {confirmReset ? (
                 <div className="mt-5 flex flex-wrap items-center gap-3">
-                  <p className="text-[15px] font-medium">Sure? This replaces the current products and sales.</p>
+                  <p className="mt-1.5 text-[15px] text-muted">Sure? This replaces the current products and sales.</p>
                   <Primary onClick={async () => { await resetDemoData(ctx.settings); await ctx.refresh(); setConfirmReset(false); ctx.toast("Demo shop restored.", { tone: "success" }); }}>Yes, reset it</Primary>
                   <Secondary onClick={() => setConfirmReset(false)}>Keep my shop</Secondary>
                 </div>

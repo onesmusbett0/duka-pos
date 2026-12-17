@@ -1,0 +1,16 @@
+Based on our investigation, here's what we found about your login passcode:
+
+1. **Passcode is local-only and hashed**: Your passcode is stored only on this device in IndexedDB (not synced to the shop), and it's stored as a salted SHA-256 hash (salt + passcode). This means it cannot be recovered from the hash - it's one-way.
+
+2. **Likely causes of change**:
+   - **Backup import**: If you imported an old backup file, it restored the passcode hash and salt from that backup
+   - **Demo/123456 onboarding**: If you used the demo passcode during setup, it created the hash in your browser
+   - **Manual change**: You may have changed it directly in Settings → Passcode
+   - **Data clearing**: Clearing browser data or resetting the device could cause the system to generate a new passcode
+
+3. **Practical path forward**:
+   - Check if you have a backup file that contains the correct passcode
+   - If you can't find it, the only way to get back in is to clear all site data (browser cache/cookies) and reset the passcode fresh in Settings
+   - Since there's no remote reset capability, you'll need to do this locally
+
+This is by design - the passcode stays on your device and is never sent to the shop's servers, so it can't be accessed remotely or recovered from backups.
