@@ -1,13 +1,13 @@
 /*
  * Kenyan phone numbers, in one place.
  *
- * The till, our API and Paystack all have to agree on what "0722 000 000" means.
- * Paystack wants 254722000000: country code, no plus, no spaces. A shopkeeper
+ * The till, our API and Safaricom all have to agree on what "0722 000 000" means.
+ * Safaricom wants 254722000000: country code, no plus, no spaces. A shopkeeper
  * types whatever is written on the customer's phone, so this cleans the input
  * rather than rejecting it.
  *
  * It lives in shared/ because both sides need it - the browser to tell the
- * shopkeeper the number looks right, and the server to hand Paystack something
+ * shopkeeper the number looks right, and the server to hand Safaricom something
  * it will accept.
  */
 

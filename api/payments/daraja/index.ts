@@ -4,7 +4,7 @@
  *   GET     -> whether keys are saved, and in which mode (never the keys)
  *   POST    -> { action: "save" | "test", environment, businessShortcode,
  *                tillNumber, consumerKey, consumerSecret, passkey }
- *   DELETE  -> remove the saved keys, falling back to Paystack if configured
+ *   DELETE  -> remove the saved keys, so M-Pesa is confirmed by hand again
  *
  * A paired till is the normal caller. Onboarding has not enrolled this till
  * yet, so the shop's setup code is accepted as the other way to prove it is

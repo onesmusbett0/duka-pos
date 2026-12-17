@@ -2,8 +2,7 @@
  * Paying by M-Pesa, from the till's side.
  *
  * The till asks this shop's own server to start the payment. The server asks
- * whichever provider the shop has set up - Safaricom Daraja straight to the
- * shop's Till, or Paystack as the fallback - and that provider pushes the
+ * Safaricom Daraja straight to the shop's Till, and Safaricom pushes the
  * prompt straight to the customer's phone. Nothing here ever sees a secret
  * key, and no provider window or redirect is opened: the cashier is at a
  * counter with a customer in front of them.
@@ -31,12 +30,12 @@ export class PaymentsError extends Error {
   }
 }
 
-export type PaymentProviderId = "daraja" | "paystack";
+export type PaymentProviderId = "daraja";
 
 export interface ShopPayments {
   /** Can this deployment take online M-Pesa at all? */
   configured: boolean;
-  /** Test (Paystack test key or Daraja sandbox) or live. */
+  /** Test (Daraja sandbox) or live. */
   mode: "test" | "live" | null;
   /** Which provider the server will use for the next charge. */
   provider: PaymentProviderId | null;
@@ -46,21 +45,17 @@ export interface ShopPayments {
 
 /** Plain name for the provider, for messages shown at the counter. */
 export const providerLabel = (provider: PaymentProviderId | null): string =>
-  provider === "daraja" ? "Safaricom" : provider === "paystack" ? "Paystack" : "The payment provider";
+  provider === "daraja" ? "Safaricom" : "The payment provider";
 
 let cached: ShopPayments | null = null;
 
 /**
- * Whether this deployment can take online payments, and through which provider.
+ * Whether this deployment can take online payments.
  *
  * Asked of the server rather than guessed. A connected shop stays connected for
  * the session, but a "no" is never remembered: the answer may simply have been
  * an offline moment, and the next look should ask again. The answer is only
  * booleans and modes, never a key.
- *
- * Safaricom Daraja wins when the shop has saved its own Till keys, because
- * that is the one that shows the shop's name and pays straight to the Till.
- * Paystack stays as the fallback when those keys are not there.
  */
 export async function shopPayments(): Promise<ShopPayments> {
   if (cached?.configured) return cached;
@@ -68,18 +63,14 @@ export async function shopPayments(): Promise<ShopPayments> {
     const response = await fetch("/api/health", { headers: { accept: "application/json" } });
     const body = (await response.json()) as {
       env?: {
-        paystack?: boolean;
-        paystackMode?: string | null;
         daraja?: boolean;
         darajaMode?: string | null;
       };
     };
     const env = body?.env ?? {};
     const darajaMode = env.daraja && (env.darajaMode === "live" || env.darajaMode === "test") ? env.darajaMode : null;
-    const paystackMode = env.paystack && (env.paystackMode === "live" || env.paystackMode === "test") ? env.paystackMode : null;
 
     if (darajaMode) cached = { configured: true, mode: darajaMode, provider: "daraja", reachable: true };
-    else if (paystackMode) cached = { configured: true, mode: paystackMode, provider: "paystack", reachable: true };
     else cached = { configured: false, mode: null, provider: null, reachable: true };
   } catch {
     // Offline, or the server is having a bad day. The till still sells.

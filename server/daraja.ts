@@ -1,9 +1,7 @@
 /*
  * Safaricom Daraja M-Pesa, paid straight into the shop's own Till.
  *
- * Paystack was the first way to take M-Pesa online, but its prompt shows
- * Paystack's name and the money settles into a Paystack payout account. Daraja
- * is Safaricom's own API: the STK prompt shows the business name registered to
+ * Daraja is Safaricom's own API: the STK prompt shows the business name registered to
  * the shop's Store shortcode and Till number, and the money lands in that Till directly. The request
  * goes from this server to Safaricom with the phone number and amount the till
  * already has, so no popup or redirect ever opens on the till.
@@ -583,7 +581,7 @@ export async function loadDarajaCredentials(): Promise<DarajaCredentials | null>
   const businessShortcode = row.shortcode ?? "";
   const tillNumber = trimmed(row.till_number) || businessShortcode;
   // If keys exist but the deployment's master key is missing, this throws
-  // rather than quietly falling back to another provider.
+  // rather than quietly saying no keys are saved.
   return {
     environment,
     businessShortcode,
@@ -783,13 +781,6 @@ async function readCharge(reference: string): Promise<ChargeRow | null> {
     if (isMissingTable(error)) return null;
     throw error;
   }
-}
-
-/** Which provider started a reference, or null when it is not in this table. */
-export async function chargeProvider(reference: string): Promise<string | null> {
-  if (!reference) return null;
-  const row = await readCharge(reference);
-  return row?.provider ?? null;
 }
 
 export async function checkDarajaCharge(reference: string): Promise<MpesaResult> {

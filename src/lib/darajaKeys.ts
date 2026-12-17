@@ -146,7 +146,7 @@ export async function testDarajaKeys(
   });
 }
 
-/** Removes the saved keys, so the shop falls back to Paystack if it has one. */
+/** Removes the saved keys, so the shop confirms M-Pesa by hand again. */
 export async function removeDarajaKeys(setupCode?: string): Promise<{ status: DarajaStatus; message: string }> {
   return call("DELETE", "/api/payments/daraja", setupCode);
 }

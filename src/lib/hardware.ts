@@ -49,7 +49,7 @@ export interface MpesaProvider {
 
 /**
  * Demo provider, so the sample shop still shows both outcomes. The real online
- * provider (Safaricom or Paystack) in ./payments.ts drops in behind this same
+ * provider (Safaricom Daraja) in ./payments.ts drops in behind this same
  * interface.
  */
 export const mockMpesa: MpesaProvider = {
@@ -247,11 +247,6 @@ export const directPrinter: ReceiptPrinter = {
     await browserPrinter.print(sale, shop);
   },
 };
-
-export function whatsAppLink(sale: SaleWithItems, shop: Settings, phone = ""): string {
-  const digits = phone.replace(/\D/g, "").replace(/^0/, "254");
-  return `https://wa.me/${digits}?text=${encodeURIComponent(receiptText(sale, shop))}`;
-}
 
 /* ------------------------ Product photos ------------------------ */
 /** Square-crop, resize to 600px and squeeze to WebP, under about 80 KB. */

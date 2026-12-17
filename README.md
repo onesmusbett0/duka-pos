@@ -65,7 +65,7 @@ The API itself:
 | `GET /api/sync/pull?since=N` | Everything changed since cursor N, tombstones included |
 | `POST /api/sync/push` | Rows this till changed while offline |
 | `POST /api/photos/upload` | Issues a short-lived token for a browser-to-Blob upload |
-| `POST /api/payments/mpesa` | Starts an STK push (Safaricom Daraja first, Paystack fallback) |
+| `POST /api/payments/mpesa` | Starts a Safaricom Daraja STK push to the shop's Till |
 | `GET /api/payments/mpesa?reference=...` | Asks the provider how that payment ended up |
 | `GET/POST/DELETE /api/payments/daraja` | Reads, saves, tests or removes the shop's Daraja keys |
 | `POST /api/payments/daraja/callback` | Safaricom's public callback for a finished STK prompt |
@@ -74,9 +74,8 @@ Product photos go from the browser straight to Vercel Blob with that token, so
 the picture never passes through a function; only its URL and hash travel
 through the database. Each till authenticates with its own token, stored only
 as a hash, so a lost phone can be revoked on its own. The server's secrets -
-`DATABASE_URL`, `SHOP_SETUP_CODE`, `BLOB_READ_WRITE_TOKEN` and, once payments
-are connected, `PAYSTACK_SECRET_KEY` - live in `.env.local` (git-ignored) and in
-the Vercel project's environment. None of them ever reaches the browser, and
+`DATABASE_URL`, `SHOP_SETUP_CODE`, `BLOB_READ_WRITE_TOKEN` and `DARAJA_CREDENTIALS_KEY` -
+live in `.env.local` (git-ignored) and in the Vercel project's environment. None of them ever reaches the browser, and
 `.env.example` lists what the code reads so none of it has to be remembered.
 
 The passcode is a salted SHA-256 hash from the Web Crypto API and stays on the
@@ -124,18 +123,16 @@ connection - and the sale's own id stays unique regardless.
 
 ## Taking money by M-Pesa
 
-Two providers live behind `POST /api/payments/mpesa`: Safaricom Daraja, which
+One provider lives behind `POST /api/payments/mpesa`: Safaricom Daraja, which
 pays straight into the shop's own Till and shows the shop's registered business
-name, and Paystack, kept as the fallback. Safaricom wins whenever the shop has
-saved its own Daraja keys; with none saved, Paystack's key is used if it is
-present; with neither, the M-Pesa tile keeps the manual "customer paid the Till"
-button. Both are real STK pushes, not a hosted payment window: the till sends
-the phone number and the amount it already has, the server asks the provider,
-and the customer gets the ordinary prompt on their own phone. Nothing is
-redirected, no popup opens, and the browser never sees a secret. The sheet opens
-on M-Pesa, since that is how most of a Kenyan shop is paid. The sample shop,
-which is only being looked at, keeps its pretend request so both outcomes stay
-demonstrable.
+name. With no Daraja keys saved, the M-Pesa tile keeps the manual "customer
+paid the Till" button. It is a real STK push, not a hosted payment window: the
+till sends the phone number and the amount it already has, the server asks
+Safaricom, and the customer gets the ordinary prompt on their own phone.
+Nothing is redirected, no popup opens, and the browser never sees a secret. The
+sheet opens on M-Pesa, since that is how most of a Kenyan shop is paid. The
+sample shop, which is only being looked at, keeps its pretend request so both
+outcomes stay demonstrable.
 
 ### Safaricom Daraja, straight to the Till
 
@@ -188,7 +185,7 @@ without the database reveals nothing either. No API ever returns a key: `GET
 /api/payments/daraja` returns only whether keys exist, the mode, the Till
 number and when they were last changed; `/api/health` returns only booleans.
 Changing the keys in Settings replaces the row; removing them deletes it and
-the shop falls back to Paystack if configured.
+the shop confirms M-Pesa by hand again.
 
 **Who may change them.** A paired till proves itself with its device token.
 Onboarding happens before pairing, so it sends the shop's setup code in an
@@ -212,22 +209,7 @@ callback URL is needed; it defaults to
 `https://<deployment>/api/payments/daraja/callback`. Rotating
 `DARAJA_CREDENTIALS_KEY` locks any saved keys until they are entered again.
 
-### Paystack, still available
-
-With no Daraja keys saved, the till sends the phone number and amount to
-`POST /api/payments/mpesa`; the shop's server - the only place
-`PAYSTACK_SECRET_KEY` exists - asks Paystack to charge with
-`mobile_money: { provider: "mpesa" }`, and the customer gets the ordinary prompt
-on their own phone. The till asks `GET /api/payments/mpesa?reference=...`, which
-is Paystack's verify call behind the till's own token, every four seconds for
-about three minutes - Paystack's own window. A payment that is still being
-approved is never treated as lost: only `success` is paid, only `failed` and
-`reversed` are failed, and everything else stays open. When the answer comes
-back paid, the sale keeps the M-Pesa code and the Paystack reference
-(`mpesa_ref`). Confirmation is by verify rather than a webhook, since a counter
-needs the answer now and verify is the authoritative one.
-
-The amount is checked, not assumed: if the provider recorded a different figure
+The amount is checked, not assumed: if Safaricom recorded a different figure
 from the sale total, the till refuses to finish and says so. Every attempt gets
 a fresh reference, so "Send it again" is a new charge rather than a duplicate.
 
@@ -237,27 +219,15 @@ frozen when the request goes out, so nothing typed afterwards can change what
 the phone approved, and the sale and its receipt record both halves with the
 M-Pesa code.
 
-With neither provider set the till does not pretend. The M-Pesa tile says online
+With no Daraja keys saved the till does not pretend. The M-Pesa tile says online
 M-Pesa is not set up and keeps the manual "customer paid the Till" button, which
 is how it worked before. The sample shop, which is only being looked at, keeps
 its pretend request so both outcomes stay demonstrable. Settings -> Online
-payments says which provider and mode the server will use. Two honest details
-about Paystack: its prompt shows Paystack's name rather than the shop's, and
-the money settles into the shop's Paystack account rather than straight to
-M-Pesa. Connecting it means adding `PAYSTACK_SECRET_KEY` (an `sk_test_...` key
-first) to the Vercel project's environment and redeploying. `PAYSTACK_EMAIL` is
-optional, for the address a charge is filed under when a customer has none.
+payments says whether Safaricom is connected and in which mode.
 
-Only the secret key is read. The public key sitting next to it on Paystack's
-dashboard belongs to their browser popup, and this app opens no popup: the
-request goes from the server to the phone directly. A public key pasted here
-would do nothing, so there is no field for it.
-
-Test mode approves `+254 710 000 000` without asking for a PIN. Paying by card
-was removed rather than half-done: the tile only asked the cashier to confirm a
-card reader by hand, which is a button pretending to be an integration. Paystack
-Checkout would be the route if card payments are wanted later, and that is the
-one thing that would genuinely need the public key.
+Paying by card was removed rather than half-done: the tile only asked the
+cashier to confirm a card reader by hand, which is a button pretending to be an
+integration.
 
 ## Hardware
 
@@ -277,14 +247,13 @@ one thing that would genuinely need the public key.
   with 58mm/80mm `@page` styles (always available), and ESC/POS bytes over
   Web Serial, USB or Bluetooth where Chrome and Edge offer them. Safari and
   Firefox fall back to the browser dialog, and Settings says so in plain
-  words. WhatsApp sharing is a `wa.me` link with a text receipt.
+  words.
 - **M-Pesa** is a real STK push straight to the customer's phone: Safaricom
   Daraja to the shop's Till when keys are saved (`server/daraja.ts`,
-  `api/payments/daraja/`), otherwise Paystack (`server/paystack.ts`), both
-  through `api/payments/mpesa.ts`. The till waits until the customer answers,
-  with manual Till confirmation always available. The sample shop keeps the mock
-  provider so the failure and timeout states can still be seen, and
-  `src/lib/payments.ts` chooses between them from the server's own health answer
+  `api/payments/daraja/`) through `api/payments/mpesa.ts`. The till waits until
+  the customer answers, with manual Till confirmation always available. The
+  sample shop keeps the mock provider so the failure and timeout states can
+  still be seen, and `src/lib/payments.ts` reads the server's own health answer
   rather than guessing.
 
 ## The shape of the code
@@ -297,7 +266,7 @@ src/hooks/      the keyboard-wedge scanner listener, sync status
 src/stores/     the cart, in Zustand
 src/components/ shared pieces, dialogs, Sell/Products, Reports/Settings
 shared/         Kenyan phone rules, used by both the till and the server
-server/         Neon schema and sync, device tokens, Paystack, Daraja, secrets
+server/         Neon schema and sync, device tokens, Daraja, secrets
 api/            the functions Vercel serves: sync, photos, payments
 tests/          Vitest for money, VAT, barcodes, ESC/POS, sync, payments
 ```

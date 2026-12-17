@@ -78,7 +78,7 @@ describe("sync column mapping", () => {
     expect(columns).not.toContain("change");
   });
 
-  it("carries the Paystack reference with the sale it paid for", () => {
+  it("carries the Daraja reference with the sale it paid for", () => {
     const { columns, values } = rowToDb(TABLES.sales, { id: "s1", mpesaRef: "duka-9" }, "device-1");
     expect(columns).toContain("mpesa_ref");
     expect(values[columns.indexOf("mpesa_ref")]).toBe("duka-9");

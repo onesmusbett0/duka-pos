@@ -83,9 +83,9 @@ create index if not exists sales_receipt_idx on sales (receipt_no);
 create index if not exists sales_seq_idx on sales (server_seq);
 
 -- Added after the first release. The online M-Pesa reference behind a sale (a
--- Paystack reference, or a Daraja AccountReference starting with DK), so a
--- sale can be found later even though the phone shows a different M-Pesa code.
--- Null whenever the shop was not paid online.
+-- Daraja AccountReference starting with DK), so a sale can be found later even
+-- though the phone shows a different M-Pesa code. Null whenever the shop was
+-- not paid online.
 alter table sales add column if not exists mpesa_ref text;
 
 create table if not exists sale_items (

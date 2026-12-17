@@ -367,7 +367,7 @@ export function Reports({ ctx }: { ctx: AppCtx }) {
 /* =============================== Settings =============================== */
 
 const PANELS = [
-  ["shop", "Shop details"], ["receipts", "Receipts"], ["vat", "VAT and eTIMS"],
+  ["shop", "Shop details"], ["receipts", "Receipts"], ["vat", "VAT"],
   ["hardware", "Hardware"], ["sync", "Two tills"], ["payments", "Online payments"], ["backup", "Backup and restore"], ["passcode", "Passcode and theme"],
 ] as const;
 type Panel = (typeof PANELS)[number][0];
@@ -413,10 +413,7 @@ function SyncPanel({ ctx }: { ctx: AppCtx }) {
   return (
     <div className="max-w-2xl">
       <h2 className="text-[20px] font-semibold">Two tills, one shop</h2>
-      <p className="mt-3 leading-6 text-muted">
-        This till keeps working with no internet, exactly as it always has. Pair it with the shop and it will
-        quietly share products, sales and stock with your other counter whenever there is a connection.
-      </p>
+      <p className="mt-2 text-[15px] text-muted">Works offline. Pair to share products, sales and stock with another counter.</p>
 
       {paired ? (
         <>
@@ -429,11 +426,9 @@ function SyncPanel({ ctx }: { ctx: AppCtx }) {
                   : sync_.phase === "error" ? "The shop's server said no." : "Paired with the shop."}
               </p>
             </div>
-            <p className="mt-2 text-[15px] leading-6 text-muted">
-              {sync_.lastSyncAt ? `Last shared ${timeAgo(sync_.lastSyncAt)}.` : "Not shared yet - the first sync is still to come."}
-              {waiting > 0
-                ? ` ${waiting} ${waiting === 1 ? "change is" : "changes are"} waiting to go up.`
-                : " Everything here has been shared."}
+            <p className="mt-2 text-[15px] text-muted">
+              {sync_.lastSyncAt ? `Last shared ${timeAgo(sync_.lastSyncAt)}.` : "Waiting for first sync."}
+              {waiting > 0 ? ` ${waiting} ${waiting === 1 ? "change" : "changes"} waiting.` : ""}
             </p>
             {sync_.error && <p className="mt-2 text-sm font-medium text-danger">{sync_.error}</p>}
             <div className="mt-5 flex flex-wrap gap-3">
@@ -443,10 +438,7 @@ function SyncPanel({ ctx }: { ctx: AppCtx }) {
               </Secondary>
             </div>
           </div>
-          <p className="mt-4 text-sm leading-6 text-muted">
-            Unpairing stops the sharing. Nothing is deleted, here or on the shop's copy, and you can pair again
-            later with the setup code.
-          </p>
+          <p className="mt-3 text-sm text-muted">Unpairing keeps all data on this till and in the shop.</p>
         </>
       ) : (
         <>
@@ -454,16 +446,15 @@ function SyncPanel({ ctx }: { ctx: AppCtx }) {
             <div>
               <label className={labelCls} htmlFor="sync-code">The shop's setup code</label>
               <input id="sync-code" value={code} onChange={(e) => { setCode(e.target.value); setNote(""); }}
-                placeholder="Paste the code from the shop's setup" className={`${inputCls} font-mono`} autoComplete="off" />
-              <p className={hintCls}>It lives in the deployment's settings, not in the database, so it can be changed without disturbing tills that already work.</p>
+                placeholder="From the shop's setup" className={`${inputCls} font-mono`} autoComplete="off" />
             </div>
             <div className="max-w-[280px]">
               <label className={labelCls} htmlFor="sync-name">What should we call this till?</label>
               <input id="sync-name" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
             </div>
-            <Row title="This till is joining an existing shop"
-              detail="Take the shop's data as the truth, instead of sending this till's products and sales up as the shop's. Leave it off for the counter that is setting the shop up.">
-              <Toggle checked={adopt} onChange={setAdopt} label="This till is joining an existing shop" />
+            <Row title="Joining an existing shop"
+              detail="Takes the shop's data instead of sending this till's data up.">
+              <Toggle checked={adopt} onChange={setAdopt} label="Joining an existing shop" />
             </Row>
           </div>
           {note && <p className="mt-4 text-sm font-medium text-danger">{note}</p>}
@@ -632,25 +623,20 @@ function PaymentsPanel({ ctx }: { ctx: AppCtx }) {
     }
   }
 
-  const provider = shop?.provider ?? null;
   const statusTitle = !shop
     ? "Checking..."
     : !shop.reachable
       ? "Server unreachable"
       : !shop.configured
         ? "Not connected"
-        : provider === "daraja"
-          ? (shop.mode === "live" ? "Safaricom M-Pesa - live" : "Safaricom M-Pesa - sandbox")
-          : (shop.mode === "live" ? "Paystack - live" : "Paystack - test");
+        : shop.mode === "live" ? "Safaricom M-Pesa - live" : "Safaricom M-Pesa - sandbox";
   const statusNote = !shop
     ? ""
     : !shop.reachable
       ? "Can't reach the shop's server."
       : !shop.configured
-        ? "No provider set up. M-Pesa payments are confirmed by hand."
-        : provider === "daraja"
-          ? (shop.mode === "live" ? "Payments go straight to your Till." : "Test mode. No real money moves.")
-          : (shop.mode === "live" ? "Payments go through Paystack, not straight to your Till." : "Test mode. No real money moves.");
+        ? "No Daraja keys saved. M-Pesa payments are confirmed by hand."
+        : shop.mode === "live" ? "Payments go straight to your Till." : "Test mode. No real money moves.";
 
   return (
     <div className="max-w-2xl space-y-5">
@@ -903,7 +889,7 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
 
           {panel === "vat" && (
             <div className="max-w-xl">
-              <h2 className="text-[20px] font-semibold">VAT and eTIMS</h2>
+              <h2 className="text-[20px] font-semibold">VAT</h2>
               <div className="mt-4">
                 <Row title="I charge VAT (16%)" detail="Shelf prices already include it, so the total never grows at the till. Duka just works out how much of each sale is VAT.">
                   <Toggle checked={s.vatEnabled} onChange={(v) => ctx.saveSettings({ vatEnabled: v })} label="I charge VAT" />
@@ -917,13 +903,6 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                   <Primary className="mt-6" onClick={async () => { await ctx.saveSettings({ kraPin: form.kraPin.trim().toUpperCase() }); ctx.toast("KRA PIN saved.", { tone: "success" }); }}>Save PIN</Primary>
                 </div>
               )}
-              <div className="mt-10 rounded-2xl bg-surface p-6">
-                <h3 className="font-semibold">eTIMS isn't connected yet</h3>
-                <p className="mt-1.5 text-[15px] leading-6 text-muted">
-                  When Duka connects to KRA's eTIMS, each sale will get its invoice number and QR code automatically, right here. Nothing you do day to day will change.
-                </p>
-                <Secondary className="mt-5" disabled>Connect eTIMS - coming soon</Secondary>
-              </div>
             </div>
           )}
 

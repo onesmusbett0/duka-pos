@@ -1,9 +1,5 @@
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  chargeMpesa, emailFor, fromSubunit, mpesaCodeFrom, mpesaState, PaystackError,
-  paystackConfigured, paystackMode, toSubunit, verifyMpesa,
-} from "../server/paystack";
 import { checkMpesaPayment, PaymentsError, providerLabel, refreshPaymentCheck, shopPayments, startMpesaPayment, waitForMpesa, type MpesaCheck } from "../src/lib/payments";
 import { formatPhone, isKenyanPhone, normalizePhone } from "../shared/phone";
 import { db } from "../src/lib/db";
@@ -11,15 +7,11 @@ import { db } from "../src/lib/db";
 /*
  * Money, so the careless way is not an option.
  *
- * These pin down the three things a wrong guess would cost real money on: the
- * amount must reach Paystack in cents, the phone must reach it in the shape
- * Paystack's Kenya pages ask for, and a payment that is still being approved
- * must never be mistaken for one that failed. The waiting loop is exercised with
- * the sleep handed in, so the tests stay quick even though the real wait is
- * about three minutes.
+ * The till only ever sends a phone number and an amount, and a payment that is
+ * still being approved must never be mistaken for one that failed. The waiting
+ * loop is exercised with the sleep handed in, so the tests stay quick even
+ * though the real wait is about three minutes.
  */
-
-const KEY = "sk_test_9f2a";
 
 /** A stand-in for fetch that answers once, in JSON. */
 function respond(body: unknown, status = 200) {
@@ -30,140 +22,7 @@ function respond(body: unknown, status = 200) {
 const headersOf = (init: RequestInit) => init.headers as Record<string, string>;
 
 afterEach(() => {
-  delete process.env.PAYSTACK_SECRET_KEY;
-  delete process.env.PAYSTACK_EMAIL;
   vi.unstubAllGlobals();
-});
-
-describe("charging M-Pesa", () => {
-  it("sends cents, a country code and the provider Paystack expects", async () => {
-    process.env.PAYSTACK_SECRET_KEY = KEY;
-    const fetchMock = respond({ status: true, data: { reference: "duka-1", status: "pay_offline", display_text: "Check your phone" } });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const charge = await chargeMpesa({ phone: "0712 345 678", amount: 250.5 });
-    expect(charge.reference).toBe("duka-1");
-    expect(charge.displayText).toBe("Check your phone");
-
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe("https://api.paystack.co/charge");
-    expect(init.method).toBe("POST");
-    expect(headersOf(init).authorization).toBe(`Bearer ${KEY}`);
-
-    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-    expect(body.amount).toBe(25050);
-    expect(body.currency).toBe("KES");
-    expect(body.mobile_money).toEqual({ phone: "+254712345678", provider: "mpesa" });
-    expect(body.reference).toMatch(/^duka-/);
-    expect(body.email).toBe("254712345678@example.com");
-  });
-
-  it("gives every attempt its own reference, so a retry is a new charge", async () => {
-    process.env.PAYSTACK_SECRET_KEY = KEY;
-    const fetchMock = respond({ status: true, data: { reference: "duka-1", status: "pay_offline" } });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await chargeMpesa({ phone: "0712345678", amount: 100 });
-    await chargeMpesa({ phone: "0712345678", amount: 100 });
-
-    const sent = fetchMock.mock.calls.map(([, init]) => (JSON.parse(String(init.body)) as { reference: string }).reference);
-    expect(sent[0]).toMatch(/^duka-/);
-    expect(sent[0]).not.toBe(sent[1]);
-  });
-
-  it("refuses a number that is not Kenyan before spending a request", async () => {
-    process.env.PAYSTACK_SECRET_KEY = KEY;
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(chargeMpesa({ phone: "12345", amount: 100 })).rejects.toThrow(/Kenyan/);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("refuses to charge nothing", async () => {
-    process.env.PAYSTACK_SECRET_KEY = KEY;
-    await expect(chargeMpesa({ phone: "0712345678", amount: 0 })).rejects.toThrow(/nothing to charge/);
-  });
-
-  it("says so plainly when the shop has no key", async () => {
-    await expect(chargeMpesa({ phone: "0712345678", amount: 100 })).rejects.toBeInstanceOf(PaystackError);
-  });
-
-  it("repeats Paystack's own reason when it refuses", async () => {
-    process.env.PAYSTACK_SECRET_KEY = KEY;
-    vi.stubGlobal("fetch", respond({ status: false, message: "Amount is below the minimum" }, 400));
-    await expect(chargeMpesa({ phone: "0712345678", amount: 1 })).rejects.toThrow("Amount is below the minimum");
-  });
-});
-
-describe("checking what happened", () => {
-  it("turns a successful verification into a paid result with the code", async () => {
-    process.env.PAYSTACK_SECRET_KEY = KEY;
-    const fetchMock = respond({ status: true, data: { status: "success", amount: 25050, receipt_number: "QK123ABC", message: null } });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const result = await verifyMpesa("duka-1");
-    expect(result).toMatchObject({ state: "paid", code: "QK123ABC", amount: 250.5 });
-    expect(String(fetchMock.mock.calls[0][0])).toBe("https://api.paystack.co/transaction/verify/duka-1");
-  });
-
-  it("keeps a payment that is still being approved open", async () => {
-    process.env.PAYSTACK_SECRET_KEY = KEY;
-    vi.stubGlobal("fetch", respond({ status: true, data: { status: "pay_offline", amount: 25050 } }));
-    expect((await verifyMpesa("duka-1")).state).toBe("pending");
-  });
-
-  it("passes on why a payment failed, and no code", async () => {
-    process.env.PAYSTACK_SECRET_KEY = KEY;
-    vi.stubGlobal("fetch", respond({ status: true, data: { status: "failed", amount: 25050, message: "Insufficient funds", gateway_response: "Declined" } }));
-    const result = await verifyMpesa("duka-1");
-    expect(result.state).toBe("failed");
-    expect(result.message).toBe("Insufficient funds");
-    expect(result.code).toBeUndefined();
-  });
-
-  it("folds Paystack's many statuses into three, never guessing at a loss", () => {
-    expect(mpesaState("success")).toBe("paid");
-    expect(mpesaState("failed")).toBe("failed");
-    expect(mpesaState("reversed")).toBe("failed");
-    for (const unfinished of ["pay_offline", "ongoing", "pending", "processing", "queued", "abandoned", ""]) {
-      expect(mpesaState(unfinished)).toBe("pending");
-    }
-  });
-
-  it("finds the M-Pesa code wherever Paystack put it", () => {
-    expect(mpesaCodeFrom({ receipt_number: "A" })).toBe("A");
-    expect(mpesaCodeFrom({ authorization: { receipt_number: "B" } })).toBe("B");
-    expect(mpesaCodeFrom({ metadata: { receipt_number: "C" } })).toBe("C");
-    expect(mpesaCodeFrom({ metadata: "not an object" })).toBeUndefined();
-    expect(mpesaCodeFrom({})).toBeUndefined();
-  });
-});
-
-describe("money and identity", () => {
-  it("counts shillings as cents in both directions", () => {
-    expect(toSubunit(250)).toBe(25000);
-    expect(toSubunit(0.1 + 0.2)).toBe(30);
-    expect(fromSubunit(25050)).toBe(250.5);
-  });
-
-  it("derives an email from the phone, or uses the shop's own", () => {
-    expect(emailFor("254712345678")).toBe("254712345678@example.com");
-    process.env.PAYSTACK_EMAIL = "till@shop.co.ke";
-    expect(emailFor("254712345678")).toBe("till@shop.co.ke");
-  });
-
-  it("reports the mode without ever returning the key", () => {
-    expect(paystackConfigured()).toBe(false);
-    expect(paystackMode()).toBeNull();
-    process.env.PAYSTACK_SECRET_KEY = "sk_test_abc";
-    expect(paystackConfigured()).toBe(true);
-    expect(paystackMode()).toBe("test");
-    process.env.PAYSTACK_SECRET_KEY = "sk_live_abc";
-    expect(paystackMode()).toBe("live");
-    process.env.PAYSTACK_SECRET_KEY = "not-a-paystack-key";
-    expect(paystackMode()).toBeNull();
-  });
 });
 
 describe("Kenyan phone numbers", () => {
@@ -296,33 +155,26 @@ describe("waiting for the customer's answer", () => {
 });
 
 describe("asking the server how it takes money", () => {
-  it("reads the mode and provider from the health answer", async () => {
+  it("says online M-Pesa is off when no Daraja keys are saved", async () => {
     refreshPaymentCheck();
-    vi.stubGlobal("fetch", respond({ ok: true, env: { paystack: true, paystackMode: "test", daraja: false, darajaMode: null } }));
-    expect(await shopPayments()).toEqual({ configured: true, mode: "test", provider: "paystack", reachable: true });
+    vi.stubGlobal("fetch", respond({ ok: true, env: { daraja: false, darajaMode: null } }));
+    expect(await shopPayments()).toEqual({ configured: false, mode: null, provider: null, reachable: true });
   });
 
-  it("uses Safaricom Daraja ahead of Paystack when the shop has saved keys", async () => {
+  it("uses Safaricom Daraja in sandbox while testing", async () => {
     refreshPaymentCheck();
-    vi.stubGlobal("fetch", respond({ ok: true, env: { paystack: true, paystackMode: "live", daraja: true, darajaMode: "test" } }));
+    vi.stubGlobal("fetch", respond({ ok: true, env: { daraja: true, darajaMode: "test" } }));
     expect(await shopPayments()).toEqual({ configured: true, mode: "test", provider: "daraja", reachable: true });
   });
 
   it("uses live Daraja when its keys are live", async () => {
     refreshPaymentCheck();
-    vi.stubGlobal("fetch", respond({ ok: true, env: { paystack: false, paystackMode: null, daraja: true, darajaMode: "live" } }));
+    vi.stubGlobal("fetch", respond({ ok: true, env: { daraja: true, darajaMode: "live" } }));
     expect(await shopPayments()).toEqual({ configured: true, mode: "live", provider: "daraja", reachable: true });
   });
 
-  it("says no provider when neither is set up", async () => {
-    refreshPaymentCheck();
-    vi.stubGlobal("fetch", respond({ ok: true, env: { paystack: false, paystackMode: null, daraja: false, darajaMode: null } }));
-    expect(await shopPayments()).toEqual({ configured: false, mode: null, provider: null, reachable: true });
-  });
-
-  it("names each provider plainly for the counter", () => {
+  it("names the provider plainly for the counter", () => {
     expect(providerLabel("daraja")).toBe("Safaricom");
-    expect(providerLabel("paystack")).toBe("Paystack");
     expect(providerLabel(null)).toBe("The payment provider");
   });
 

@@ -15,7 +15,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { db } from "../server/db.js";
 import { darajaStatus } from "../server/daraja.js";
 import { fail, send } from "../server/http.js";
-import { paystackConfigured, paystackMode } from "../server/paystack.js";
 
 export default async function handler(_req: IncomingMessage, res: ServerResponse) {
   try {
@@ -43,8 +42,6 @@ export default async function handler(_req: IncomingMessage, res: ServerResponse
         databaseUrl: Boolean(process.env.DATABASE_URL),
         setupCode: Boolean(process.env.SHOP_SETUP_CODE),
         blobToken: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
-        paystack: paystackConfigured(),
-        paystackMode: paystackMode(),
         daraja: daraja.configured,
         darajaMode: daraja.configured ? (daraja.environment === "live" ? "live" : "test") : null,
         darajaCredentialsKey: daraja.credentialsKey,

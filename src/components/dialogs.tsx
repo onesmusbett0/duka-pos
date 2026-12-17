@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Banknote, Camera, Check, ChevronDown, Download, Flashlight, ImagePlus,
-  MessageCircle, Printer, RefreshCw, ScanLine, Smartphone, Split, X,
+  Printer, RefreshCw, ScanLine, Smartphone, Split, X,
 } from "lucide-react";
 import { backdropMotion, dialogMotion, drawerMotion, EASE } from "../lib/motion";
 import { cartTotals, kes, marginPercent } from "../lib/money";
 import { uid, type Category, type PaymentMethod, type Product, type SaleWithItems } from "../lib/db";
 import { salesRepo, productsRepo } from "../lib/repositories";
-import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, whatsAppLink, type MpesaSignal } from "../lib/hardware";
-import { checkMpesaPayment, isDemoTill, onlineMpesa, providerLabel, shopPayments, type PaymentProviderId } from "../lib/payments";
+import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, type MpesaSignal } from "../lib/hardware";
+import { checkMpesaPayment, isDemoTill, onlineMpesa, shopPayments } from "../lib/payments";
 import { formatPhone, isKenyanPhone, normalizePhone } from "../../shared/phone";
 import { isPaired } from "../lib/sync/engine";
 import { downloadReceiptPdf } from "../lib/receiptPdf";
@@ -55,9 +55,8 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   const [note, setNote] = useState("");
   const [reference, setReference] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  // How this shop can take M-Pesa: online (Safaricom or Paystack), the demo, or nothing at all.
+  // How this shop can take M-Pesa: online (Safaricom Daraja), the demo, or nothing at all.
   const [payments, setPayments] = useState<"checking" | "live" | "demo" | "off" | "offline" | "unpaired">("checking");
-  const [payWith, setPayWith] = useState<PaymentProviderId | null>(null);
   const [sale, setSale] = useState<SaleWithItems | null>(null);
   const [busy, setBusy] = useState(false);
   const signal = useRef<MpesaSignal>({});
@@ -94,7 +93,6 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
     (async () => {
       const [shop, paired] = await Promise.all([shopPayments(), isPaired()]);
       if (!alive) return;
-      setPayWith(shop.provider);
       if (!shop.configured) {
         // The demo sample has a number ready to go; a real shop must type the
         // customer's own, because a prefilled one could belong to a stranger.
@@ -135,8 +133,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   /** A payment that claims to have succeeded must have taken the right money. */
   function amountNote(paid: number | undefined, expected: number): string | null {
     if (paid === undefined || Math.abs(paid - expected) <= 0.01) return null;
-    const where = payWith === "daraja" ? "Safaricom M-Pesa statement" : "Paystack dashboard";
-    return `${providerLabel(payWith)} recorded ${kes(paid)} for this payment, but ${kes(expected)} was asked for. Check the ${where} before finishing this one by hand.`;
+    return `Safaricom M-Pesa recorded ${kes(paid)} for this payment, but ${kes(expected)} was asked for. Check the Safaricom M-Pesa statement before finishing this one by hand.`;
   }
 
   /** Records the sale once the money is in, whether it was split or not. */
@@ -227,15 +224,9 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
               )}
               <div className="mt-8 flex flex-col gap-3">
                 <Primary onClick={onClose} className="h-14 w-full text-[17px]">New sale</Primary>
-                <div className="flex gap-3">
-                  <Secondary className="flex-1" onClick={() => directPrinter.print(sale, ctx.settings)}>
-                    <Printer size={18} /> Print receipt
-                  </Secondary>
-                  <a href={whatsAppLink(sale, ctx.settings, sale.phone)} target="_blank" rel="noreferrer"
-                    className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-line-strong bg-paper px-4 font-medium transition-colors hover:bg-surface">
-                    <MessageCircle size={18} /> WhatsApp
-                  </a>
-                </div>
+                <Secondary className="h-12 w-full" onClick={() => directPrinter.print(sale, ctx.settings)}>
+                  <Printer size={18} /> Print receipt
+                </Secondary>
                 {/* A PDF keeps the roll's width, which no printer driver can promise. */}
                 <button onClick={() => downloadReceiptPdf(sale, ctx.settings)}
                   className="inline-flex items-center justify-center gap-2 self-center rounded-lg px-3 py-1.5 text-sm font-medium text-muted transition-colors hover:text-ink">
@@ -357,7 +348,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                           : payments === "live"
                             ? `A request for ${kes(mpesaAmount)} goes to ${formatPhone(phone)}. They enter their M-Pesa PIN.`
                             : "Demo shop: the request is pretend and no money moves."}
-                        {payments === "live" && payWith === "daraja" && phoneOk ? " It goes straight to the shop's Till." : ""}
+                        {payments === "live" && phoneOk ? " It goes straight to the shop's Till." : ""}
                       </p>
                     </>
                   ) : (
@@ -412,9 +403,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                           onClick={() => { signal.current.cancel = true; }}>Stop waiting</button>
                       </div>
                       <p className="mt-4 text-[13px] text-muted">
-                        {payWith === "daraja"
-                          ? "The prompt shows the shop's name and pays straight into its Till."
-                          : "The prompt shows \"Paystack\", not the shop's name."}
+                        The prompt shows the shop's name and pays straight into its Till.
                       </p>
                     </>
                   ) : (

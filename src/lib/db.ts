@@ -50,7 +50,7 @@ export interface Sale {
   change?: number;
   mpesaCode?: string;
   phone?: string;
-  /** The provider's reference (Paystack or Daraja), when the customer paid for by online M-Pesa. */
+  /** The provider's reference (Daraja's DK... AccountReference), when the customer paid by online M-Pesa. */
   mpesaRef?: string;
   clientAt?: number;
 }
