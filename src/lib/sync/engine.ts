@@ -89,8 +89,8 @@ async function allRows(table: SyncTable): Promise<Row[]> {
 /* ---------------- The outbox ---------------- */
 
 /** Notes that this row changed and needs to travel. Repeat edits collapse. */
-export async function queue(table: SyncTable, id: string): Promise<void> {
-  await db.outbox.put({ key: key(table, id), table, id, queuedAt: Date.now() });
+export async function queue(table: SyncTable, id: string, at = Date.now()): Promise<void> {
+  await db.outbox.put({ key: key(table, id), table, id, queuedAt: at });
 }
 
 /** A removal has to travel too, or the other till keeps showing the row. */
@@ -113,9 +113,12 @@ export async function pendingCount(): Promise<number> {
 
 /** Everything currently on this till, for the first push after pairing. */
 export async function queueEverything(): Promise<void> {
+  // The timestamps climb in table order, so draining the outbox oldest-first
+  // always reaches a sale before the items that point at it.
+  let at = Date.now();
   for (const table of SYNC_TABLES) {
     const rows = await allRows(table);
-    for (const row of rows) await queue(table, String(row.id));
+    for (const row of rows) await queue(table, String(row.id), at++);
   }
 }
 
@@ -146,17 +149,45 @@ export function rowForServer(table: SyncTable, row: Row): Row {
  *  anything beyond it waits for the next round rather than being dropped. */
 const BATCH_LIMIT = 500;
 
-/** One request's worth of the outbox, capped per table. */
-async function takeBatch() {
+/** One request's worth of the outbox, capped per table.
+ *
+ * A sale item is only taken when its sale goes in the same request or is
+ * already in the shop. The cap can cut a long list of sales in half, and the
+ * database refuses a sale item whose sale it has never seen, which would fail
+ * the whole request and hold up every row behind it.
+ *
+ * Exported so the ordering can be tested without a server.
+ */
+export async function takeBatch() {
   const all = await db.outbox.orderBy("queuedAt").toArray();
+  const waiting = new Set(all.map((entry) => entry.key));
   const perTable = new Map<SyncTable, number>();
-  const batch = [];
-  for (const entry of all) {
-    const taken = perTable.get(entry.table) ?? 0;
-    if (taken >= BATCH_LIMIT) continue;
-    perTable.set(entry.table, taken + 1);
+  const batch: typeof all = [];
+  const salesInBatch = new Set<string>();
+
+  const room = (table: SyncTable) => (perTable.get(table) ?? 0) < BATCH_LIMIT;
+  const take = (entry: (typeof all)[number]) => {
+    perTable.set(entry.table, (perTable.get(entry.table) ?? 0) + 1);
     batch.push(entry);
+    if (entry.table === "sales") salesInBatch.add(entry.id);
+  };
+
+  // Sales first, then everything else, then the items that belong to them.
+  for (const entry of all) if (entry.table === "sales" && room("sales")) take(entry);
+  for (const entry of all) {
+    if (entry.table !== "sales" && entry.table !== "saleItems" && room(entry.table)) take(entry);
   }
+  for (const entry of all) {
+    if (entry.table !== "saleItems" || !room("saleItems")) continue;
+    // A tombstone carries no sale id, and the server skips one for a row it
+    // never had, so it can always go.
+    if (await db.tombstones.get(entry.key)) { take(entry); continue; }
+
+    const item = await db.saleItems.get(entry.id);
+    if (!item) continue;
+    if (salesInBatch.has(item.saleId) || !waiting.has(key("sales", item.saleId))) take(entry);
+  }
+
   return batch;
 }
 

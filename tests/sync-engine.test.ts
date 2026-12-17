@@ -1,7 +1,9 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { db, uid, type Product, type Settings } from "../src/lib/db";
-import { SHARED_SETTINGS, applyRemote, pendingCount, queue, queueDelete, rowForServer } from "../src/lib/sync/engine";
+import { db, uid, type Product, type Sale, type SaleItem, type Settings } from "../src/lib/db";
+import {
+  SHARED_SETTINGS, applyRemote, pendingCount, queue, queueDelete, rowForServer, takeBatch,
+} from "../src/lib/sync/engine";
 
 /*
  * The sync engine's local half, against a real IndexedDB (an in-memory one).
@@ -137,5 +139,58 @@ describe("the outbox", () => {
     const id = uid();
     await queue("sales", id);
     expect((await db.outbox.get(`sales:${id}`))?.id).toBe(id);
+  });
+});
+
+describe("what one request carries", () => {
+  function sale(id: string): Sale {
+    return {
+      id, receiptNo: id, createdAt: 1_000, subtotal: 145, discount: 0,
+      vatIncluded: 21.8, total: 145, payment: "Cash",
+    };
+  }
+
+  function item(id: string, saleId: string): SaleItem {
+    return { id, saleId, productId: "p1", name: "Unga 2kg", price: 145, cost: 120, qty: 1, vat: true };
+  }
+
+  it("sends a sale before the items that point at it, whatever order they were noted", async () => {
+    await db.sales.put(sale("s1"));
+    await db.saleItems.put(item("i1", "s1"));
+    // The item was noted first, which is what used to happen: IndexedDB sorts
+    // equal timestamps by key, and "saleItems:..." comes before "sales:...".
+    await queue("saleItems", "i1", 1);
+    await queue("sales", "s1", 2);
+
+    const keys = (await takeBatch()).map((entry) => entry.key);
+    expect(keys).toContain("sales:s1");
+    expect(keys).toContain("saleItems:i1");
+    expect(keys.indexOf("sales:s1")).toBeLessThan(keys.indexOf("saleItems:i1"));
+  });
+
+  it("holds an item back when its sale misses the capped request", async () => {
+    for (let i = 0; i < 501; i += 1) {
+      const id = `s${i}`;
+      await db.sales.put(sale(id));
+      await queue("sales", id, 1_000 + i);
+    }
+    await db.saleItems.put(item("i500", "s500"));
+    await queue("saleItems", "i500", 9_000);
+
+    const first = await takeBatch();
+    expect(first).toHaveLength(500);
+    expect(first.map((entry) => entry.key)).not.toContain("saleItems:i500");
+
+    // Once the first 500 are up, the last sale and its item travel together.
+    await db.outbox.bulkDelete(first.map((entry) => entry.key));
+    const second = (await takeBatch()).map((entry) => entry.key);
+    expect(second).toContain("sales:s500");
+    expect(second).toContain("saleItems:i500");
+  });
+
+  it("sends an item on its own once its sale is already in the shop", async () => {
+    await db.saleItems.put(item("i1", "s1"));
+    await queue("saleItems", "i1");
+    expect((await takeBatch()).map((entry) => entry.key)).toEqual(["saleItems:i1"]);
   });
 });
