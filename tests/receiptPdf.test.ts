@@ -51,9 +51,10 @@ describe("receipt PDF", () => {
   it("cuts the page to an 80mm roll", () => {
     const box = mediaBox(textOf(receiptPdf(sale, settingsWith(80))));
     expect(box.width).toBeCloseTo((80 * 72) / 25.4, 1); // 226.77pt
-    // 21 lines at 8.1pt with 1.45 leading, plus padding and slack, is about 97mm.
-    expect(box.height).toBeGreaterThan(260);
-    expect(box.height).toBeLessThan(290);
+    // New format: one line per item (qty x price). Fewer lines, shorter receipt.
+    // ~19 lines at ~7.2pt with 1.45 leading, plus padding and slack.
+    expect(box.height).toBeGreaterThan(200);
+    expect(box.height).toBeLessThan(260);
   });
 
   it("cuts the page to a 58mm roll", () => {
