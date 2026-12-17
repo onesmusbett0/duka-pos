@@ -17,6 +17,12 @@ npx vitest run   # money, VAT, scanning and printing tests
 npx tsc --noEmit # typecheck
 ```
 
+This project uses npm and only npm on purpose: `package-lock.json` is the single
+lockfile, and two package managers once left a stale install behind. Running
+`pnpm` here makes it resolve its own tree and then apply its own supply-chain
+rules - which can reject a perfectly good package just for being published in the
+last day - so use the commands above.
+
 A note on the stack: the brief asked for Next.js, but this environment ships
 React with Vite, so the screen is a Vite single-page app while the server side
 is plain Vercel functions under `api/`, with shared server code in `server/`.
