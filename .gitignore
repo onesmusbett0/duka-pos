@@ -10,3 +10,7 @@ Thumbs.db
 
 .vercel
 .env*
+
+# Everything starting with .env is secret, except the template, which holds no
+# values at all and is the one place the list of variables is written down.
+!.env.example

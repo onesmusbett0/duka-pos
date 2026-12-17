@@ -72,7 +72,8 @@ through the database. Each till authenticates with its own token, stored only
 as a hash, so a lost phone can be revoked on its own. The server's secrets -
 `DATABASE_URL`, `SHOP_SETUP_CODE`, `BLOB_READ_WRITE_TOKEN` and, once payments
 are connected, `PAYSTACK_SECRET_KEY` - live in `.env.local` (git-ignored) and in
-the Vercel project's environment. None of them ever reaches the browser.
+the Vercel project's environment. None of them ever reaches the browser, and
+`.env.example` lists what the code reads so none of it has to be remembered.
 
 The passcode is a salted SHA-256 hash from the Web Crypto API and stays on the
 till: it is stripped before anything leaves the device. Because browser storage
@@ -158,11 +159,19 @@ name rather than the shop's, and the money settles into the shop's Paystack
 account rather than straight to M-Pesa.
 
 To connect it, add `PAYSTACK_SECRET_KEY` (an `sk_test_...` key first) to the
-Vercel project's environment and redeploy. Test mode approves `+254 710 000 000`
-without asking for a PIN. Paying by card was removed rather than half-done: the
-tile only asked the cashier to confirm a card reader by hand, which is a button
-pretending to be an integration. Paystack Checkout would be the route if card
-payments are wanted later.
+Vercel project's environment and redeploy. `PAYSTACK_EMAIL` is optional, for the
+address a charge is filed under when a customer has none.
+
+Only the secret key is read. The public key sitting next to it on Paystack's
+dashboard belongs to their browser popup, and this app opens no popup: the
+request goes from the server to the phone directly. A public key pasted here
+would do nothing, so there is no field for it.
+
+Test mode approves `+254 710 000 000` without asking for a PIN. Paying by card
+was removed rather than half-done: the tile only asked the cashier to confirm a
+card reader by hand, which is a button pretending to be an integration. Paystack
+Checkout would be the route if card payments are wanted later, and that is the
+one thing that would genuinely need the public key.
 
 ## Hardware
 
