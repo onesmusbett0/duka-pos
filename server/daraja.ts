@@ -544,21 +544,31 @@ export async function saveDarajaCredentials(
     );
   }
   const sql = db();
-  await sql`
-    insert into payment_credentials
-      (id, provider, environment, shortcode, consumer_key, consumer_secret, passkey, updated_at, updated_by)
-    values
-      ('shop', 'daraja', ${creds.environment}, ${creds.shortcode}, ${seal(creds.consumerKey)}, ${seal(creds.consumerSecret)}, ${seal(creds.passkey)}, now(), ${updatedBy ?? null})
-    on conflict (id) do update set
-      provider = 'daraja',
-      environment = excluded.environment,
-      shortcode = excluded.shortcode,
-      consumer_key = excluded.consumer_key,
-      consumer_secret = excluded.consumer_secret,
-      passkey = excluded.passkey,
-      updated_at = now(),
-      updated_by = excluded.updated_by
-  `;
+  try {
+    await sql`
+      insert into payment_credentials
+        (id, provider, environment, shortcode, consumer_key, consumer_secret, passkey, updated_at, updated_by)
+      values
+        ('shop', 'daraja', ${creds.environment}, ${creds.shortcode}, ${seal(creds.consumerKey)}, ${seal(creds.consumerSecret)}, ${seal(creds.passkey)}, now(), ${updatedBy ?? null})
+      on conflict (id) do update set
+        provider = 'daraja',
+        environment = excluded.environment,
+        shortcode = excluded.shortcode,
+        consumer_key = excluded.consumer_key,
+        consumer_secret = excluded.consumer_secret,
+        passkey = excluded.passkey,
+        updated_at = now(),
+        updated_by = excluded.updated_by
+    `;
+  } catch (error) {
+    if (isMissingTable(error)) {
+      throw new SecretsError(
+        "The payments tables are not on the shop's database yet. Run the database migration, then try again.",
+        503,
+      );
+    }
+    throw error;
+  }
   return darajaStatus();
 }
 

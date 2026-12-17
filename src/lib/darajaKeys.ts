@@ -11,6 +11,7 @@
  * onboarding has not paired yet, so it hands over the shop's setup code
  * instead, which the server checks the same way enrolment does.
  */
+import { apiErrorMessage } from "./apiError";
 import { db } from "./db";
 
 export interface DarajaStatus {
@@ -69,10 +70,13 @@ async function call<T>(method: string, path: string, setupCode: string | undefin
     throw new DarajaSetupError(`The server sent something unexpected (${response.status}).`);
   }
   if (!response.ok) {
-    throw new DarajaSetupError(
-      (parsed as { error?: string } | undefined)?.error ?? `The server refused that (${response.status}).`,
-      response.status,
-    );
+    if (response.status === 404) {
+      throw new DarajaSetupError(
+        "This shop's server does not have the Safaricom key feature yet. Deploy this version of the app, then try again.",
+        404,
+      );
+    }
+    throw new DarajaSetupError(apiErrorMessage(parsed, response.status), response.status);
   }
   return parsed as T;
 }

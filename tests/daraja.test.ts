@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requireAdmin, Unauthorized } from "../server/auth";
+import { apiErrorMessage } from "../src/lib/apiError";
 import {
   buildStkPushBody, buildStkQueryBody, callbackUrlFor, DARAJA_TILL_TRANSACTION, DarajaError,
   evaluateCallback, foldStkQuery, nairobiTimestamp, newDarajaReference, normalizeShortcode,
@@ -408,5 +409,28 @@ describe("the till sending keys once to the server", () => {
     await db.syncState.put({ id: "sync", cursor: 0, deviceId: "d1", token: "tok", lastSyncAt: null, lastError: null });
     vi.stubGlobal("fetch", respond({ error: "This deployment has no credential key yet" }, 503));
     await expect(saveDarajaKeys(input)).rejects.toThrow("no credential key yet");
+  });
+
+  it("reads a useful message from an error object instead of showing [object Object]", async () => {
+    await db.syncState.put({ id: "sync", cursor: 0, deviceId: "d1", token: "tok", lastSyncAt: null, lastError: null });
+    vi.stubGlobal("fetch", respond({ error: { code: "500", message: "Something broke upstream" } }, 500));
+    await expect(saveDarajaKeys(input)).rejects.toThrow("Something broke upstream");
+  });
+
+  it("explains plainly when the shop's server does not have the key endpoint yet", async () => {
+    await db.syncState.put({ id: "sync", cursor: 0, deviceId: "d1", token: "tok", lastSyncAt: null, lastError: null });
+    vi.stubGlobal("fetch", respond({ error: { code: "404", message: "The page could not be found" } }, 404));
+    await expect(saveDarajaKeys(input)).rejects.toThrow(/does not have the Safaricom key feature yet/);
+  });
+});
+
+describe("reading error bodies from the server", () => {
+  it("handles plain strings, nested errors, code-only errors and anything else", () => {
+    expect(apiErrorMessage({ error: "plain words" }, 400)).toBe("plain words");
+    expect(apiErrorMessage({ error: { code: "500", message: "Nested reason" } }, 500)).toBe("Nested reason");
+    expect(apiErrorMessage({ error: { code: "NOT_FOUND" } }, 404)).toBe("The server refused that (NOT_FOUND).");
+    expect(apiErrorMessage({ message: "Top level reason" }, 502)).toBe("Top level reason");
+    expect(apiErrorMessage(null, 503)).toBe("The server refused that (503).");
+    expect(apiErrorMessage("<html>not json</html>", 500)).toBe("The server refused that (500).");
   });
 });

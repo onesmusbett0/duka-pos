@@ -14,6 +14,7 @@
  * approve (about three minutes). It never blocks the till: the whole thing can
  * be abandoned and the sale taken another way.
  */
+import { apiErrorMessage } from "./apiError";
 import { normalizePhone } from "../../shared/phone";
 import { db } from "./db";
 import type { MpesaProvider, MpesaSignal } from "./hardware";
@@ -122,7 +123,7 @@ async function call<T>(path: string, token: string, init: RequestInit = {}): Pro
   } catch {
     throw new PaymentsError(`The server sent something unexpected (${response.status}).`);
   }
-  if (!response.ok) throw new PaymentsError((body as { error?: string } | undefined)?.error ?? `The server refused that (${response.status}).`, response.status);
+  if (!response.ok) throw new PaymentsError(apiErrorMessage(body, response.status), response.status);
   return body as T;
 }
 
