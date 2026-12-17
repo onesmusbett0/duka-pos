@@ -55,7 +55,7 @@ describe("charging M-Pesa", () => {
     expect(body.currency).toBe("KES");
     expect(body.mobile_money).toEqual({ phone: "+254712345678", provider: "mpesa" });
     expect(body.reference).toMatch(/^duka-/);
-    expect(body.email).toBe("254712345678@duka.pos");
+    expect(body.email).toBe("254712345678@example.com");
   });
 
   it("gives every attempt its own reference, so a retry is a new charge", async () => {
@@ -148,7 +148,7 @@ describe("money and identity", () => {
   });
 
   it("derives an email from the phone, or uses the shop's own", () => {
-    expect(emailFor("254712345678")).toBe("254712345678@duka.pos");
+    expect(emailFor("254712345678")).toBe("254712345678@example.com");
     process.env.PAYSTACK_EMAIL = "till@shop.co.ke";
     expect(emailFor("254712345678")).toBe("till@shop.co.ke");
   });

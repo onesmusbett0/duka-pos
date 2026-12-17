@@ -48,10 +48,13 @@ export const fromSubunit = (cents: number): number => Math.round(cents) / 100;
  * A counter rarely knows the customer's email, and making one up at a domain
  * that could actually receive mail would be worse than useless. Deriving it from
  * the phone keeps each customer a separate Paystack record and sends nothing
- * anywhere. A shop that would rather use its own address sets PAYSTACK_EMAIL.
+ * anywhere. example.com is the reserved example domain, so it can never deliver
+ * to anyone - Paystack only checks that the address looks real, and it refused
+ * duka.pos because that is not a real domain ending. A shop that would rather
+ * use its own address sets PAYSTACK_EMAIL.
  */
 export function emailFor(phone: string): string {
-  return process.env.PAYSTACK_EMAIL || `${phone}@duka.pos`;
+  return process.env.PAYSTACK_EMAIL || `${phone}@example.com`;
 }
 
 interface Envelope<T> {
