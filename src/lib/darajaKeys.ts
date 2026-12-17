@@ -18,17 +18,50 @@ export interface DarajaStatus {
   configured: boolean;
   stored: boolean;
   environment: "sandbox" | "live" | null;
-  shortcode: string | null;
+  businessShortcode: string | null;
+  tillNumber: string | null;
   updatedAt: number | null;
   credentialsKey: boolean;
 }
 
 export interface DarajaInput {
   environment: "sandbox" | "live";
-  shortcode: string;
+  businessShortcode: string;
+  tillNumber: string;
   consumerKey: string;
   consumerSecret: string;
   passkey: string;
+}
+
+export const EMPTY_DARAJA_INPUT: DarajaInput = {
+  environment: "sandbox", businessShortcode: "", tillNumber: "",
+  consumerKey: "", consumerSecret: "", passkey: "",
+};
+
+const digits = (value: string) => /^\d{5,8}$/.test(value.trim());
+
+/** True once the shop has typed anything, so a mostly blank step can be skipped. */
+export function darajaInputFilled(input: DarajaInput): boolean {
+  return Boolean(
+    input.businessShortcode.trim() || input.tillNumber.trim() || input.consumerKey.trim()
+    || input.consumerSecret.trim() || input.passkey.trim(),
+  );
+}
+
+/**
+ * Whether Save can go ahead. Sandbox asks only for the Consumer Key and Secret.
+ * Live needs the Passkey, Store / Head Office shortcode and Till number.
+ * When keys are already saved for that same environment, blank key fields keep
+ * them, so the shortcodes can be updated without pasting every key again.
+ */
+export function darajaInputReady(input: DarajaInput, saved?: DarajaStatus | null): boolean {
+  const live = input.environment === "live";
+  if (live && !(digits(input.businessShortcode) && digits(input.tillNumber))) return false;
+  const reuse = Boolean(saved?.stored && saved.environment === input.environment);
+  if (reuse) return true;
+  const key = Boolean(input.consumerKey.trim() && input.consumerSecret.trim());
+  if (!live) return key;
+  return key && Boolean(input.passkey.trim());
 }
 
 export class DarajaSetupError extends Error {
@@ -99,13 +132,17 @@ export async function saveDarajaKeys(
  * values tests keys before saving; passing nothing tests the saved ones.
  */
 export async function testDarajaKeys(
-  input?: Partial<DarajaInput>,
+  input?: DarajaInput,
   setupCode?: string,
 ): Promise<{ ok: true; message: string }> {
-  const typedSomething = Boolean(input && (input.consumerKey || input.consumerSecret || input.passkey || input.shortcode));
+  const typedKeys = Boolean(input && (input.consumerKey.trim() || input.consumerSecret.trim()));
   return call("POST", "/api/payments/daraja", setupCode, {
     action: "test",
-    ...(typedSomething ? input : {}),
+    ...(typedKeys ? {
+      environment: input!.environment,
+      consumerKey: input!.consumerKey.trim(),
+      consumerSecret: input!.consumerSecret.trim(),
+    } : {}),
   });
 }
 

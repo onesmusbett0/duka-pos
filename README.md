@@ -146,15 +146,20 @@ The flow is `server/daraja.ts`:
   Key and Secret for an access token. Tokens are cached in memory until shortly
   before they expire.
 - `POST /mpesa/stkpush/v1/processrequest` sends the prompt with
-  `TransactionType: CustomerBuyGoodsOnline` (Buy Goods / Till), the Till as both
-  `BusinessShortCode` and `PartyB`, the customer's phone as `PartyA` and
-  `PhoneNumber`, a whole-shilling `Amount`, a public HTTPS `CallBackURL`, a
-  fresh `DK...` reference as `AccountReference` (12 characters, Safaricom's
-  limit), and `Password = base64(Till + Passkey + Timestamp)` with the timestamp
-  in Nairobi time.
+  `TransactionType: CustomerBuyGoodsOnline` (Buy Goods / Till), the shop's Store
+  / Head Office shortcode as `BusinessShortCode`, the Till number customers pay
+  as `PartyB`, the customer's phone as `PartyA` and `PhoneNumber`, a
+  whole-shilling `Amount`, a public HTTPS `CallBackURL`, a fresh `DK...`
+  reference as `AccountReference` (12 characters, Safaricom's limit), and
+  `Password = base64(BusinessShortCode + Passkey + Timestamp)` with the
+  timestamp in Nairobi time. For Sandbox, Safaricom's shared test shortcode
+  `174379` is used for both numbers along with its public test passkey, so a
+  shop testing only needs its Consumer Key and Secret. For Live, the Store /
+  Head Office shortcode and the Till number are usually different numbers; both
+  come from the Safaricom go-live details.
 - Every attempt is written to `mpesa_charges` before the prompt goes out. The
-  row holds the reference, phone, amount, Till, request timestamp and later
-  Safaricom's `CheckoutRequestID`. The till polls
+  row holds the reference, phone, amount, Store shortcode and Till number,
+  request timestamp and later Safaricom's `CheckoutRequestID`. The till polls
   `GET /api/payments/mpesa?reference=...`, which checks the row and, while it
   is still pending, asks `POST /mpesa/stkpushquery/v1/query` using the same
   timestamp, password and `CheckoutRequestID`. "Being processed" stays pending;
@@ -170,9 +175,10 @@ The flow is `server/daraja.ts`:
   Safaricom does not retry them forever.
 
 **Where the keys live.** The shop types its Consumer Key, Consumer Secret,
-Passkey, Till number and Sandbox/Live choice either in the optional M-Pesa step
-of onboarding or later in Settings -> Online payments. The browser sends them
-once over HTTPS, directly to the server, and never stores them in localStorage,
+Passkey, Store / Head Office shortcode, Till number and Sandbox/Live choice
+either in the optional M-Pesa step of onboarding or later in Settings -> Online
+payments. In Sandbox the shared test shortcode and passkey are filled in for
+the shop. The browser sends the values once over HTTPS, directly to the server, and never stores them in localStorage,
 IndexedDB, settings, sync or a backup file. The server seals each secret with
 AES-256-GCM (`server/secrets.ts`) using `DARAJA_CREDENTIALS_KEY` (32 random
 bytes, base64) from the deployment's environment and stores the sealed text in
@@ -188,11 +194,14 @@ the shop falls back to Paystack if configured.
 Onboarding happens before pairing, so it sends the shop's setup code in an
 `x-shop-setup-code` header instead; `server/auth.ts` checks that with the same
 constant-time comparison as enrolment. Either credential can read the status,
-save, test or remove keys; nothing else can.
+save, test or remove keys; nothing else can. In Settings -> Online payments,
+saving with the setup code on an unpaired till also pairs that till with the
+shop in the same step.
 
 **Setting it up.** Create an app in the Safaricom Daraja developer portal with
-Lipa na M-Pesa Online, note its Consumer Key, Consumer Secret, Passkey and Till
-(shortcode), start in Sandbox, then apply for go-live for real payments. Generate
+Lipa na M-Pesa Online, note its Consumer Key, Consumer Secret, Passkey, Store /
+Head Office shortcode and Till number, start in Sandbox, then apply for go-live
+for real payments. Generate
 `DARAJA_CREDENTIALS_KEY` with the one-line command in `.env.example`, add it to
 the Vercel project's environment (and `.env.local` for local scripts), run
 `pnpm db:migrate`, and deploy. Enter the keys at onboarding or in Settings ->

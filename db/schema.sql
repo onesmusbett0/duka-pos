@@ -158,6 +158,7 @@ create table if not exists payment_credentials (
   provider        text not null default 'daraja',
   environment     text not null default 'sandbox',
   shortcode       text not null default '',
+  till_number     text not null default '',
   consumer_key    text not null default '',
   consumer_secret text not null default '',
   passkey         text not null default '',
@@ -173,6 +174,7 @@ create table if not exists mpesa_charges (
   provider            text not null default 'daraja',
   environment         text not null default 'sandbox',
   shortcode           text not null default '',
+  till_number         text not null default '',
   phone               text not null default '',
   amount              numeric(12,2) not null default 0,
   amount_paid         numeric(12,2),
@@ -191,6 +193,11 @@ create table if not exists mpesa_charges (
 );
 create index if not exists mpesa_charges_checkout_idx on mpesa_charges (checkout_request_id);
 create index if not exists mpesa_charges_created_idx on mpesa_charges (created_at desc);
+
+-- Added when live Buy Goods shops needed the separate Till number (PartyB)
+-- from their Store / Head Office shortcode (BusinessShortCode).
+alter table payment_credentials add column if not exists till_number text not null default '';
+alter table mpesa_charges add column if not exists till_number text not null default '';
 
 -- Every write takes the next number, so a pull cursor of "what I have seen" is
 -- never ambiguous, whatever order two tills happen to commit in.

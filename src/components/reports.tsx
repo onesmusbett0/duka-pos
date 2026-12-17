@@ -13,7 +13,8 @@ import { timeAgo } from "../lib/timeAgo";
 import { enrollTill, isPaired, sync, unpair } from "../lib/sync/engine";
 import { refreshPaymentCheck, shopPayments, type ShopPayments } from "../lib/payments";
 import {
-  darajaStatus, removeDarajaKeys, saveDarajaKeys, testDarajaKeys,
+  darajaInputReady, darajaStatus, EMPTY_DARAJA_INPUT,
+  removeDarajaKeys, saveDarajaKeys, testDarajaKeys,
   type DarajaInput, type DarajaStatus,
 } from "../lib/darajaKeys";
 import { useBarcodeScanner, guessFormat, type ScanEvent } from "../hooks/useBarcodeScanner";
@@ -475,27 +476,36 @@ function SyncPanel({ ctx }: { ctx: AppCtx }) {
   );
 }
 
-const EMPTY_DARAJA_FORM: DarajaInput = {
-  environment: "sandbox", shortcode: "", consumerKey: "", consumerSecret: "", passkey: "",
-};
-
 /** How this shop takes online M-Pesa, and where its Safaricom Daraja keys live. */
-function PaymentsPanel() {
+function PaymentsPanel({ ctx }: { ctx: AppCtx }) {
   const [shop, setShop] = useState<ShopPayments | null>(null);
   const [keys, setKeys] = useState<DarajaStatus | null>(null);
   const [paired, setPaired] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [setupCode, setSetupCode] = useState("");
-  const [form, setForm] = useState<DarajaInput>(EMPTY_DARAJA_FORM);
+  const [form, setForm] = useState<DarajaInput>(EMPTY_DARAJA_INPUT);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState<"save" | "test" | "remove" | null>(null);
   const [note, setNote] = useState<{ text: string; ok: boolean } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   const authCode = setupCode.trim();
-  const formHasKeys = Boolean(form.shortcode || form.consumerKey || form.consumerSecret || form.passkey);
-  const formReady = /^\d{5,8}$/.test(form.shortcode)
-    && Boolean(form.consumerKey.trim() && form.consumerSecret.trim() && form.passkey.trim());
+  const formReady = darajaInputReady(form, keys);
+
+  function formFromStatus(status: DarajaStatus): DarajaInput {
+    if (status.environment !== "live") {
+      return { ...EMPTY_DARAJA_INPUT, environment: status.environment ?? "sandbox" };
+    }
+    // A row saved before the two numbers were separate has only the old
+    // shortcode; treat it as the Till the shop originally typed.
+    const legacy = !status.tillNumber;
+    return {
+      ...EMPTY_DARAJA_INPUT,
+      environment: "live",
+      businessShortcode: legacy ? "" : (status.businessShortcode ?? ""),
+      tillNumber: status.tillNumber ?? status.businessShortcode ?? "",
+    };
+  }
 
   async function check(code = "") {
     setChecking(true);
@@ -505,8 +515,22 @@ function PaymentsPanel() {
     setShop(payments);
     setPaired(connected);
     if (connected || code.trim()) {
-      try { setKeys(await darajaStatus(code.trim() || undefined)); }
-      catch (error) { setKeys(null); setNote({ text: (error as Error).message, ok: false }); }
+      try {
+        const status = await darajaStatus(code.trim() || undefined);
+        setKeys(status);
+        if (status.stored) {
+          setForm((current) => {
+            const fresh = formFromStatus(status);
+            // Keep whatever the shop is already typing; fill only empty numbers.
+            return {
+              ...current,
+              environment: fresh.environment,
+              businessShortcode: current.businessShortcode || fresh.businessShortcode,
+              tillNumber: current.tillNumber || fresh.tillNumber,
+            };
+          });
+        }
+      } catch (error) { setKeys(null); setNote({ text: (error as Error).message, ok: false }); }
     } else {
       setKeys(null);
     }
@@ -527,15 +551,33 @@ function PaymentsPanel() {
     try {
       const result = await saveDarajaKeys({
         environment: form.environment,
-        shortcode: form.shortcode.trim(),
+        businessShortcode: form.businessShortcode.trim(),
+        tillNumber: form.tillNumber.trim(),
         consumerKey: form.consumerKey.trim(),
         consumerSecret: form.consumerSecret.trim(),
         passkey: form.passkey.trim(),
       }, authCode || undefined);
       setKeys(result.status);
-      setForm(EMPTY_DARAJA_FORM);
+      setForm(formFromStatus(result.status));
       setConfirmRemove(false);
-      setNote({ text: result.message, ok: true });
+      let saved = result.message;
+      // A setup code is also how a till joins the shop, so saving with one
+      // pairs this till straight away instead of only unlocking the keys.
+      if (!paired && authCode) {
+        try {
+          await enrollTill(authCode, "Till");
+          setPaired(true);
+          setSetupCode("");
+          await ctx.refresh();
+          saved = "Keys saved. This till is now paired with the shop.";
+        } catch (pairError) {
+          saved = `Keys saved, but this till could not pair: ${(pairError as Error).message}`;
+          setNote({ text: saved, ok: false });
+          await refreshSummary();
+          return;
+        }
+      }
+      setNote({ text: saved, ok: true });
       await refreshSummary();
     } catch (error) {
       setNote({ text: (error as Error).message, ok: false });
@@ -546,24 +588,25 @@ function PaymentsPanel() {
 
   async function testKeys() {
     if (busy) return;
-    if (formHasKeys && !formReady) {
-      setNote({ text: "Fill all five fields to test these keys, or clear them to test the saved ones.", ok: false });
+    const key = form.consumerKey.trim();
+    const secret = form.consumerSecret.trim();
+    const typedKeys = Boolean(key || secret);
+    if (typedKeys && !(key && secret)) {
+      setNote({ text: "Fill in both the Consumer Key and Secret to test them, or clear them to test the saved ones.", ok: false });
       return;
     }
-    if (!formHasKeys && !keys?.stored && !paired && !authCode) {
+    if (!paired && !authCode) {
       setNote({ text: "Pair this till or enter the shop setup code first.", ok: false });
+      return;
+    }
+    if (!typedKeys && !keys?.stored) {
+      setNote({ text: "No Safaricom keys are saved yet.", ok: false });
       return;
     }
     setBusy("test");
     setNote(null);
     try {
-      const result = await testDarajaKeys(formHasKeys ? {
-        environment: form.environment,
-        shortcode: form.shortcode.trim(),
-        consumerKey: form.consumerKey.trim(),
-        consumerSecret: form.consumerSecret.trim(),
-        passkey: form.passkey.trim(),
-      } : undefined, authCode || undefined);
+      const result = await testDarajaKeys(typedKeys ? form : undefined, authCode || undefined);
       setNote({ text: result.message, ok: true });
     } catch (error) {
       setNote({ text: (error as Error).message, ok: false });
@@ -632,13 +675,20 @@ function PaymentsPanel() {
           {keys?.stored && (
             <span className="flex items-center gap-1.5 rounded-full bg-surface px-3 py-1 text-sm">
               <Check size={15} className={keys.configured ? "text-success" : "text-warning"} />
-              Till {keys.shortcode} - {keys.environment === "live" ? "Live" : "Sandbox"}
+              Till {keys.tillNumber ?? keys.businessShortcode} - {keys.environment === "live" ? "Live" : "Sandbox"}
             </span>
           )}
         </div>
         {keys?.stored && !keys.credentialsKey && (
           <p className="mt-2 text-sm font-medium text-warning">
             DARAJA_CREDENTIALS_KEY is missing on Vercel. Add it, redeploy, then enter the keys again.
+          </p>
+        )}
+        {keys?.stored && keys.environment === "live" && (!keys.tillNumber || keys.businessShortcode === keys.tillNumber) && (
+          <p className="mt-2 text-sm font-medium text-warning">
+            {!keys.tillNumber
+              ? "Saved before the Store shortcode and Till number were separate. Enter both below."
+              : "The Store shortcode and Till number are the same. Most live Tills need two different numbers."}
           </p>
         )}
 
@@ -648,47 +698,67 @@ function PaymentsPanel() {
             <input id="daraja-setup-code" type="password" autoComplete="off" spellCheck={false} value={setupCode}
               onChange={(e) => setSetupCode(e.target.value)}
               onBlur={() => { if (authCode) void check(authCode); }}
-              placeholder="Needed to change keys from an unpaired till" className={`${inputCls} font-mono`} />
+              placeholder="Pairs this till and saves the keys" className={`${inputCls} font-mono`} />
           </div>
         )}
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <div>
+          <div className="sm:col-span-2">
             <span className={labelCls}>Environment</span>
             <Segmented value={form.environment} onChange={(v) => setForm({ ...form, environment: v })} layoutKey="daraja-env"
               options={[{ value: "sandbox", label: "Sandbox" }, { value: "live", label: "Live" }]} />
           </div>
-          <div>
-            <label className={labelCls} htmlFor="daraja-till">Till number</label>
-            <input id="daraja-till" inputMode="numeric" autoComplete="off" value={form.shortcode}
-              onChange={(e) => setForm({ ...form, shortcode: e.target.value.replace(/\D/g, "").slice(0, 8) })}
-              placeholder="e.g. 174379" className={`${inputCls} tnum font-mono`} />
-          </div>
-          <div className="sm:col-span-2">
+          {form.environment === "live" && (
+            <>
+              <div>
+                <label className={labelCls} htmlFor="daraja-store">Store / Head Office shortcode</label>
+                <input id="daraja-store" inputMode="numeric" autoComplete="off" value={form.businessShortcode}
+                  onChange={(e) => setForm({ ...form, businessShortcode: e.target.value.replace(/\D/g, "").slice(0, 8) })}
+                  placeholder="From your Safaricom go-live details" className={`${inputCls} tnum font-mono`} />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="daraja-till">Till number customers pay</label>
+                <input id="daraja-till" inputMode="numeric" autoComplete="off" value={form.tillNumber}
+                  onChange={(e) => setForm({ ...form, tillNumber: e.target.value.replace(/\D/g, "").slice(0, 8) })}
+                  placeholder="e.g. 4399469" className={`${inputCls} tnum font-mono`} />
+              </div>
+            </>
+          )}
+          <div className={form.environment === "sandbox" ? "sm:col-span-2" : ""}>
             <label className={labelCls} htmlFor="daraja-key">Consumer key</label>
             <input id="daraja-key" autoComplete="off" spellCheck={false} value={form.consumerKey}
               onChange={(e) => setForm({ ...form, consumerKey: e.target.value })}
               placeholder="From Safaricom's Daraja portal" className={`${inputCls} font-mono text-sm`} />
           </div>
-          <div className="sm:col-span-2">
+          <div className={form.environment === "sandbox" ? "sm:col-span-2" : ""}>
             <label className={labelCls} htmlFor="daraja-secret">Consumer secret</label>
             <input id="daraja-secret" type="password" autoComplete="off" spellCheck={false} value={form.consumerSecret}
               onChange={(e) => setForm({ ...form, consumerSecret: e.target.value })}
               placeholder="From Safaricom's Daraja portal" className={`${inputCls} font-mono text-sm`} />
           </div>
-          <div className="sm:col-span-2">
-            <label className={labelCls} htmlFor="daraja-passkey">Passkey</label>
-            <input id="daraja-passkey" type="password" autoComplete="off" spellCheck={false} value={form.passkey}
-              onChange={(e) => setForm({ ...form, passkey: e.target.value })}
-              placeholder="From Safaricom's Daraja portal" className={`${inputCls} font-mono text-sm`} />
-          </div>
+          {form.environment === "live" && (
+            <div className="sm:col-span-2">
+              <label className={labelCls} htmlFor="daraja-passkey">Passkey</label>
+              <input id="daraja-passkey" type="password" autoComplete="off" spellCheck={false} value={form.passkey}
+                onChange={(e) => setForm({ ...form, passkey: e.target.value })}
+                placeholder="From Safaricom's go-live email" className={`${inputCls} font-mono text-sm`} />
+            </div>
+          )}
         </div>
+        {form.environment === "sandbox" && (
+          <p className="mt-3 text-[13px] text-muted">Sandbox uses the shared test Till 174379 and test passkey. Only the Consumer Key and Secret are needed.</p>
+        )}
+        {form.environment === "live" && keys?.stored && keys.environment === "live" && (
+          <p className="mt-3 text-[13px] text-muted">Leave the key fields blank to keep the saved keys and only change the numbers.</p>
+        )}
         {note && <p className={`mt-4 text-sm font-medium ${note.ok ? "text-success" : "text-danger"}`} role="status">{note.text}</p>}
         <div className="mt-5 flex flex-wrap gap-3">
           <Primary onClick={saveKeys} disabled={!formReady || busy !== null}>
-            <Lock size={16} /> {busy === "save" ? "Saving..." : keys?.stored ? "Replace keys" : "Save keys"}
+            <Lock size={16} /> {busy === "save" ? "Saving..." : keys?.stored
+              ? (form.consumerKey.trim() || form.consumerSecret.trim() || form.passkey.trim() ? "Replace keys" : "Save numbers")
+              : "Save keys"}
           </Primary>
-          <Secondary onClick={testKeys} disabled={busy !== null || (formHasKeys && !formReady)}>
+          <Secondary onClick={testKeys} disabled={busy !== null}>
             <RefreshCw size={16} /> {busy === "test" ? "Testing..." : "Test"}
           </Secondary>
         </div>
@@ -951,7 +1021,7 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
           )}
 
           {panel === "sync" && <SyncPanel ctx={ctx} />}
-          {panel === "payments" && <PaymentsPanel />}
+          {panel === "payments" && <PaymentsPanel ctx={ctx} />}
 
           {panel === "backup" && (
             <div className="max-w-xl">

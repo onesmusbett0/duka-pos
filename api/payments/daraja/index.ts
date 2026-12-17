@@ -2,8 +2,8 @@
  * /api/payments/daraja  - the shop's Safaricom Daraja keys, kept on the server
  *
  *   GET     -> whether keys are saved, and in which mode (never the keys)
- *   POST    -> { action: "save" | "test", environment, shortcode,
- *                consumerKey, consumerSecret, passkey }
+ *   POST    -> { action: "save" | "test", environment, businessShortcode,
+ *                tillNumber, consumerKey, consumerSecret, passkey }
  *   DELETE  -> remove the saved keys, falling back to Paystack if configured
  *
  * A paired till is the normal caller. Onboarding has not enrolled this till
@@ -22,7 +22,8 @@ import { SecretsError } from "../../../server/secrets.js";
 interface Body {
   action?: string;
   environment?: string;
-  shortcode?: string;
+  businessShortcode?: string;
+  tillNumber?: string;
   consumerKey?: string;
   consumerSecret?: string;
   passkey?: string;
@@ -49,7 +50,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const body = await readJson<Body>(req, 16 * 1024);
 
     if (body.action === "test") {
-      const typedSomething = Boolean(body.consumerKey || body.consumerSecret || body.passkey || body.shortcode);
+      const typedSomething = Boolean(body.consumerKey || body.consumerSecret);
       const result = await testDarajaCredentials(typedSomething ? body : undefined);
       return send(res, 200, result);
     }
@@ -59,7 +60,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const status = await saveDarajaCredentials(
       {
         environment: body.environment,
-        shortcode: body.shortcode,
+        businessShortcode: body.businessShortcode,
+        tillNumber: body.tillNumber,
         consumerKey: body.consumerKey,
         consumerSecret: body.consumerSecret,
         passkey: body.passkey,

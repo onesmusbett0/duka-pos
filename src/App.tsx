@@ -17,7 +17,9 @@ import {
   Logo, Primary, Secondary, Segmented, Thumb, Toggle, inputCls, labelCls,
   type AppCtx, type CameraState, type DrawerState, type Screen, type ToastOpts,
 } from "./components/shared";
-import { saveDarajaKeys, type DarajaInput } from "./lib/darajaKeys";
+import {
+  darajaInputFilled, darajaInputReady, EMPTY_DARAJA_INPUT, saveDarajaKeys, type DarajaInput,
+} from "./lib/darajaKeys";
 import { CameraDialog, PaymentDialog, ProductDrawer } from "./components/dialogs";
 import { Products, Sell } from "./components/screens";
 import { Reports, SettingsScreen } from "./components/reports";
@@ -136,17 +138,14 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
   const [code, setCode] = useState("");
   const [vat, setVat] = useState(true);
   const [kraPin, setKraPin] = useState("");
-  const [mpesa, setMpesa] = useState<DarajaInput>({
-    environment: "sandbox", shortcode: "", consumerKey: "", consumerSecret: "", passkey: "",
-  });
+  const [mpesa, setMpesa] = useState<DarajaInput>(EMPTY_DARAJA_INPUT);
   const [setupCode, setSetupCode] = useState("");
   const [mpesaNote, setMpesaNote] = useState("");
   const [savingMpesa, setSavingMpesa] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const mpesaFilled = Boolean(mpesa.shortcode || mpesa.consumerKey || mpesa.consumerSecret || mpesa.passkey);
-  const mpesaReady = /^\d{5,8}$/.test(mpesa.shortcode)
-    && Boolean(mpesa.consumerKey.trim() && mpesa.consumerSecret.trim() && mpesa.passkey.trim() && setupCode.trim());
+  const mpesaFilled = darajaInputFilled(mpesa);
+  const mpesaReady = darajaInputReady(mpesa) && Boolean(setupCode.trim());
 
   async function finish(demo = false) {
     setBusy(true);
@@ -168,13 +167,14 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
     try {
       await saveDarajaKeys({
         environment: mpesa.environment,
-        shortcode: mpesa.shortcode.trim(),
+        businessShortcode: mpesa.businessShortcode.trim(),
+        tillNumber: mpesa.tillNumber.trim(),
         consumerKey: mpesa.consumerKey.trim(),
         consumerSecret: mpesa.consumerSecret.trim(),
         passkey: mpesa.passkey.trim(),
       }, setupCode.trim());
       // The keys live on the shop's server now; nothing secret stays in memory here.
-      setMpesa({ environment: "sandbox", shortcode: "", consumerKey: "", consumerSecret: "", passkey: "" });
+      setMpesa(EMPTY_DARAJA_INPUT);
       setSetupCode("");
       setSavingMpesa(false);
       await finish(false);
@@ -265,12 +265,30 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
                     <Segmented value={mpesa.environment} onChange={(v) => setMpesa({ ...mpesa, environment: v })} layoutKey="setup-daraja-env"
                       options={[{ value: "sandbox", label: "Sandbox (testing)" }, { value: "live", label: "Live (real money)" }]} />
                   </div>
-                  <div>
-                    <label className={labelCls} htmlFor="s-till">Till number</label>
-                    <input id="s-till" inputMode="numeric" autoComplete="off" value={mpesa.shortcode}
-                      onChange={(e) => setMpesa({ ...mpesa, shortcode: e.target.value.replace(/\D/g, "").slice(0, 8) })}
-                      placeholder="e.g. 174379" className={`${inputCls} tnum max-w-[200px] font-mono`} />
-                  </div>
+                  {mpesa.environment === "live" && (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className={labelCls} htmlFor="s-store">Store / Head Office shortcode</label>
+                          <input id="s-store" inputMode="numeric" autoComplete="off" value={mpesa.businessShortcode}
+                            onChange={(e) => setMpesa({ ...mpesa, businessShortcode: e.target.value.replace(/\D/g, "").slice(0, 8) })}
+                            placeholder="From go-live details" className={`${inputCls} tnum font-mono`} />
+                        </div>
+                        <div>
+                          <label className={labelCls} htmlFor="s-till">Till number customers pay</label>
+                          <input id="s-till" inputMode="numeric" autoComplete="off" value={mpesa.tillNumber}
+                            onChange={(e) => setMpesa({ ...mpesa, tillNumber: e.target.value.replace(/\D/g, "").slice(0, 8) })}
+                            placeholder="e.g. 4399469" className={`${inputCls} tnum font-mono`} />
+                        </div>
+                      </div>
+                      <div>
+                        <label className={labelCls} htmlFor="s-passkey">Passkey</label>
+                        <input id="s-passkey" type="password" autoComplete="off" spellCheck={false} value={mpesa.passkey}
+                          onChange={(e) => setMpesa({ ...mpesa, passkey: e.target.value })}
+                          placeholder="From Safaricom's go-live email" className={`${inputCls} font-mono text-sm`} />
+                      </div>
+                    </>
+                  )}
                   <div>
                     <label className={labelCls} htmlFor="s-consumer-key">Consumer key</label>
                     <input id="s-consumer-key" autoComplete="off" spellCheck={false} value={mpesa.consumerKey}
@@ -283,12 +301,9 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
                       onChange={(e) => setMpesa({ ...mpesa, consumerSecret: e.target.value })}
                       placeholder="Paste from the Daraja portal" className={`${inputCls} font-mono text-sm`} />
                   </div>
-                  <div>
-                    <label className={labelCls} htmlFor="s-passkey">Passkey</label>
-                    <input id="s-passkey" type="password" autoComplete="off" spellCheck={false} value={mpesa.passkey}
-                      onChange={(e) => setMpesa({ ...mpesa, passkey: e.target.value })}
-                      placeholder="Paste from the Daraja portal" className={`${inputCls} font-mono text-sm`} />
-                  </div>
+                  {mpesa.environment === "sandbox" && (
+                    <p className="text-[13px] text-muted">Sandbox uses the shared test Till 174379 and test passkey. Only the Consumer Key and Secret are needed.</p>
+                  )}
                   <div>
                     <label className={labelCls} htmlFor="s-setup-code">Shop setup code</label>
                     <input id="s-setup-code" type="password" autoComplete="off" spellCheck={false} value={setupCode}

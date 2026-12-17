@@ -363,7 +363,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                   ) : (
                     <div className="rounded-xl bg-surface p-4 text-[14px] leading-6 text-muted">
                       {payments === "unpaired"
-                        ? "Pair this till with the shop (Settings, then Two tills) and the request can go out by itself. Until then, ask the customer to pay the Till and confirm it below."
+                        ? "This till isn't paired yet. Ask the customer to pay the Till and confirm below, or pair it in Settings, then Two tills."
                         : payments === "offline"
                           ? "The shop's server could not be reached, so no request can be sent right now. Ask the customer to pay the Till and confirm below, or try again when the internet is back."
                           : payments === "off"

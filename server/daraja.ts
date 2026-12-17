@@ -4,7 +4,7 @@
  * Paystack was the first way to take M-Pesa online, but its prompt shows
  * Paystack's name and the money settles into a Paystack payout account. Daraja
  * is Safaricom's own API: the STK prompt shows the business name registered to
- * the shop's shortcode, and the money lands in that Till directly. The request
+ * the shop's Store shortcode and Till number, and the money lands in that Till directly. The request
  * goes from this server to Safaricom with the phone number and amount the till
  * already has, so no popup or redirect ever opens on the till.
  *
@@ -42,7 +42,10 @@ export interface MpesaResult {
 
 export interface DarajaCredentials {
   environment: DarajaEnvironment;
-  shortcode: string;
+  /** The Store / Head Office shortcode: BusinessShortCode and the password's prefix. */
+  businessShortcode: string;
+  /** The Till number customers pay: PartyB. For sandbox both numbers are 174379. */
+  tillNumber: string;
   consumerKey: string;
   consumerSecret: string;
   passkey: string;
@@ -54,7 +57,8 @@ export interface DarajaStatus {
   /** True when a complete set of keys has been saved. */
   stored: boolean;
   environment: DarajaEnvironment | null;
-  shortcode: string | null;
+  businessShortcode: string | null;
+  tillNumber: string | null;
   updatedAt: number | null;
   /** Whether DARAJA_CREDENTIALS_KEY is present and the right length. */
   credentialsKey: boolean;
@@ -69,6 +73,11 @@ const BASE: Record<DarajaEnvironment, string> = {
   sandbox: "https://sandbox.safaricom.co.ke",
   live: "https://api.safaricom.co.ke",
 };
+
+/** Safaricom's shared sandbox shortcode and the public sandbox passkey. */
+export const SANDBOX_BUSINESS_SHORTCODE = "174379";
+export const SANDBOX_TILL_NUMBER = "174379";
+export const SANDBOX_PASSKEY = "bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919";
 
 /** Buy Goods (Till), which is what a shop's Lipa na M-Pesa Till uses. */
 export const DARAJA_TILL_TRANSACTION = "CustomerBuyGoodsOnline";
@@ -101,32 +110,60 @@ export const stkPassword = (shortcode: string, passkey: string, timestamp: strin
 /** A fresh, unguessable reference that also fits AccountReference's 12 characters. */
 export const newDarajaReference = (): string => `DK${randomBytes(5).toString("hex").toUpperCase()}`;
 
-export function normalizeShortcode(value: unknown): string {
+export function normalizeShortcode(value: unknown, label = "Till number"): string {
   const shortcode = String(value ?? "").trim().replace(/\s+/g, "");
   if (!/^\d{5,8}$/.test(shortcode)) {
-    throw new DarajaError("The Till number should be the digits Safaricom gave you, for example 174379.", 400);
+    throw new DarajaError(`The ${label} should be the digits Safaricom gave you, usually 5 to 8 digits.`, 400);
   }
   return shortcode;
 }
 
-/** Checks the five values a shop types in, with plain messages for each gap. */
-export function validateDarajaInput(input: Partial<Record<keyof DarajaCredentials, unknown>>): DarajaCredentials {
+const trimmed = (value: unknown) => String(value ?? "").trim();
+
+/** Checks the values needed for an OAuth test: environment, key and secret. */
+export function validateDarajaKeys(
+  input: Partial<Record<"environment" | "consumerKey" | "consumerSecret", unknown>>,
+): Pick<DarajaCredentials, "environment" | "consumerKey" | "consumerSecret"> {
   const environment: DarajaEnvironment | null =
     input.environment === "live" ? "live" : input.environment === "sandbox" ? "sandbox" : null;
   if (!environment) throw new DarajaError("Choose Sandbox for testing or Live for real payments.", 400);
 
-  const shortcode = normalizeShortcode(input.shortcode);
-  const consumerKey = String(input.consumerKey ?? "").trim();
-  const consumerSecret = String(input.consumerSecret ?? "").trim();
-  const passkey = String(input.passkey ?? "").trim();
-
+  const consumerKey = trimmed(input.consumerKey);
+  const consumerSecret = trimmed(input.consumerSecret);
   if (!consumerKey) throw new DarajaError("Paste the Consumer Key from Safaricom's Daraja portal.", 400);
   if (!consumerSecret) throw new DarajaError("Paste the Consumer Secret from Safaricom's Daraja portal.", 400);
-  if (!passkey) throw new DarajaError("Paste the Passkey from Safaricom's Daraja portal.", 400);
-  if (consumerKey.length > 256 || consumerSecret.length > 256 || passkey.length > 256) {
+  if (consumerKey.length > 256 || consumerSecret.length > 256) {
     throw new DarajaError("One of the Safaricom values is longer than it should be. Check you pasted the right one.", 400);
   }
-  return { environment, shortcode, consumerKey, consumerSecret, passkey };
+  return { environment, consumerKey, consumerSecret };
+}
+
+/**
+ * Checks the values a shop types in, with plain messages for each gap.
+ *
+ * Sandbox uses Safaricom's shared test Till 174379 and public passkey, so a
+ * shop testing only needs its Consumer Key and Secret. Live needs the shop's
+ * own Passkey, Store / Head Office shortcode and the Till number customers pay.
+ */
+export function validateDarajaInput(input: Partial<Record<keyof DarajaCredentials, unknown>>): DarajaCredentials {
+  const keys = validateDarajaKeys(input);
+  if (keys.environment === "sandbox") {
+    return {
+      ...keys,
+      businessShortcode: SANDBOX_BUSINESS_SHORTCODE,
+      tillNumber: SANDBOX_TILL_NUMBER,
+      passkey: trimmed(input.passkey) || SANDBOX_PASSKEY,
+    };
+  }
+
+  const businessShortcode = normalizeShortcode(input.businessShortcode, "Store or Head Office shortcode");
+  const tillNumber = normalizeShortcode(input.tillNumber, "Till number");
+  const passkey = trimmed(input.passkey);
+  if (!passkey) throw new DarajaError("Paste the Passkey from Safaricom's Daraja portal.", 400);
+  if (passkey.length > 256) {
+    throw new DarajaError("One of the Safaricom values is longer than it should be. Check you pasted the right one.", 400);
+  }
+  return { ...keys, businessShortcode, tillNumber, passkey };
 }
 
 export function wholeShillingAmount(value: unknown): number {
@@ -139,7 +176,8 @@ export function wholeShillingAmount(value: unknown): number {
 }
 
 export function buildStkPushBody(input: {
-  shortcode: string;
+  businessShortcode: string;
+  tillNumber: string;
   passkey: string;
   timestamp: string;
   phone: string;
@@ -148,13 +186,13 @@ export function buildStkPushBody(input: {
   callbackUrl: string;
 }) {
   return {
-    BusinessShortCode: input.shortcode,
-    Password: stkPassword(input.shortcode, input.passkey, input.timestamp),
+    BusinessShortCode: input.businessShortcode,
+    Password: stkPassword(input.businessShortcode, input.passkey, input.timestamp),
     Timestamp: input.timestamp,
     TransactionType: DARAJA_TILL_TRANSACTION,
     Amount: input.amount,
     PartyA: input.phone,
-    PartyB: input.shortcode,
+    PartyB: input.tillNumber,
     PhoneNumber: input.phone,
     CallBackURL: input.callbackUrl,
     AccountReference: input.reference.slice(0, 12),
@@ -163,14 +201,14 @@ export function buildStkPushBody(input: {
 }
 
 export function buildStkQueryBody(input: {
-  shortcode: string;
+  businessShortcode: string;
   passkey: string;
   timestamp: string;
   checkoutRequestId: string;
 }) {
   return {
-    BusinessShortCode: input.shortcode,
-    Password: stkPassword(input.shortcode, input.passkey, input.timestamp),
+    BusinessShortCode: input.businessShortcode,
+    Password: stkPassword(input.businessShortcode, input.passkey, input.timestamp),
     Timestamp: input.timestamp,
     CheckoutRequestID: input.checkoutRequestId,
   };
@@ -330,7 +368,8 @@ interface TokenEntry {
 }
 
 const tokens = new Map<string, TokenEntry>();
-const cacheKey = (creds: DarajaCredentials) => `${creds.environment}:${creds.consumerKey}`;
+const cacheKey = (creds: Pick<DarajaCredentials, "environment" | "consumerKey">) =>
+  `${creds.environment}:${creds.consumerKey}`;
 
 /** Used by tests so one test's cached token cannot answer another's request. */
 export function resetDarajaCache(): void {
@@ -338,7 +377,7 @@ export function resetDarajaCache(): void {
 }
 
 export async function requestAccessToken(
-  creds: DarajaCredentials,
+  creds: Pick<DarajaCredentials, "environment" | "consumerKey" | "consumerSecret">,
   options: { force?: boolean } = {},
 ): Promise<string> {
   const key = cacheKey(creds);
@@ -434,7 +473,8 @@ export async function stkPush(
 ): Promise<DarajaCharge> {
   const timestamp = input.timestamp ?? nairobiTimestamp(input.now ?? new Date());
   const body = buildStkPushBody({
-    shortcode: creds.shortcode,
+    businessShortcode: creds.businessShortcode,
+    tillNumber: creds.tillNumber,
     passkey: creds.passkey,
     timestamp,
     phone: input.phone,
@@ -463,6 +503,7 @@ export async function stkPush(
 interface CredentialRow {
   environment?: string | null;
   shortcode?: string | null;
+  till_number?: string | null;
   consumer_key?: string | null;
   consumer_secret?: string | null;
   passkey?: string | null;
@@ -500,7 +541,7 @@ async function readCredentialRow(): Promise<CredentialRow | null> {
   try {
     const sql = db();
     const rows = (await sql`
-      select environment, shortcode, consumer_key, consumer_secret, passkey, updated_at
+      select environment, shortcode, till_number, consumer_key, consumer_secret, passkey, updated_at
       from payment_credentials where id = 'shop' and provider = 'daraja' limit 1
     `) as CredentialRow[];
     return rows[0] ?? null;
@@ -514,14 +555,18 @@ export async function darajaStatus(): Promise<DarajaStatus> {
   const credentialsKey = credentialsKeyReady();
   const row = await readCredentialRow();
   if (!isCompleteRow(row)) {
-    return { configured: false, stored: false, environment: null, shortcode: null, updatedAt: null, credentialsKey };
+    return {
+      configured: false, stored: false, environment: null,
+      businessShortcode: null, tillNumber: null, updatedAt: null, credentialsKey,
+    };
   }
   const updated = row.updated_at ? new Date(row.updated_at).getTime() : NaN;
   return {
     configured: credentialsKey,
     stored: true,
     environment: asEnvironment(row.environment),
-    shortcode: row.shortcode ?? null,
+    businessShortcode: row.shortcode ?? null,
+    tillNumber: trimmed(row.till_number) || null,
     updatedAt: Number.isFinite(updated) ? updated : null,
     credentialsKey,
   };
@@ -533,11 +578,16 @@ export async function loadDarajaCredentials(): Promise<DarajaCredentials | null>
   if (!isCompleteRow(row)) return null;
   const environment = asEnvironment(row.environment);
   if (!environment) return null;
+  // Older rows have no separate till_number yet; keep the Till number they
+  // already had until the shop enters the Store shortcode and Till separately.
+  const businessShortcode = row.shortcode ?? "";
+  const tillNumber = trimmed(row.till_number) || businessShortcode;
   // If keys exist but the deployment's master key is missing, this throws
   // rather than quietly falling back to another provider.
   return {
     environment,
-    shortcode: row.shortcode ?? "",
+    businessShortcode,
+    tillNumber,
     consumerKey: open(row.consumer_key ?? ""),
     consumerSecret: open(row.consumer_secret ?? ""),
     passkey: open(row.passkey ?? ""),
@@ -548,24 +598,44 @@ export async function saveDarajaCredentials(
   input: Partial<Record<keyof DarajaCredentials, unknown>>,
   updatedBy?: string | null,
 ): Promise<DarajaStatus> {
-  const creds = validateDarajaInput(input);
+  const environment = asEnvironment(input.environment);
+  if (!environment) throw new DarajaError("Choose Sandbox for testing or Live for real payments.", 400);
   if (!credentialsKeyReady()) {
     throw new SecretsError(
       "This deployment has no credential key yet, so payment keys cannot be stored. Add DARAJA_CREDENTIALS_KEY on Vercel, redeploy, and try again.",
       503,
     );
   }
+
+  // Blank key fields keep what is already saved for the same environment, so
+  // a shop can change only its Store shortcode and Till number without typing
+  // its keys again. Switching environment always needs fresh keys.
+  const existing = await readCredentialRow();
+  const sameEnv = isCompleteRow(existing) && asEnvironment(existing?.environment) === environment ? existing : null;
+  const keep = (value: unknown, stored: string | null | undefined) =>
+    trimmed(value) || (sameEnv ? open(stored ?? "") : "");
+
+  const creds = validateDarajaInput({
+    environment,
+    consumerKey: keep(input.consumerKey, sameEnv?.consumer_key),
+    consumerSecret: keep(input.consumerSecret, sameEnv?.consumer_secret),
+    passkey: keep(input.passkey, sameEnv?.passkey),
+    businessShortcode: keep(input.businessShortcode, sameEnv?.shortcode),
+    tillNumber: keep(input.tillNumber, sameEnv?.till_number),
+  });
+
   const sql = db();
   try {
     await sql`
       insert into payment_credentials
-        (id, provider, environment, shortcode, consumer_key, consumer_secret, passkey, updated_at, updated_by)
+        (id, provider, environment, shortcode, till_number, consumer_key, consumer_secret, passkey, updated_at, updated_by)
       values
-        ('shop', 'daraja', ${creds.environment}, ${creds.shortcode}, ${seal(creds.consumerKey)}, ${seal(creds.consumerSecret)}, ${seal(creds.passkey)}, now(), ${updatedBy ?? null})
+        ('shop', 'daraja', ${creds.environment}, ${creds.businessShortcode}, ${creds.tillNumber}, ${seal(creds.consumerKey)}, ${seal(creds.consumerSecret)}, ${seal(creds.passkey)}, now(), ${updatedBy ?? null})
       on conflict (id) do update set
         provider = 'daraja',
         environment = excluded.environment,
         shortcode = excluded.shortcode,
+        till_number = excluded.till_number,
         consumer_key = excluded.consumer_key,
         consumer_secret = excluded.consumer_secret,
         passkey = excluded.passkey,
@@ -602,15 +672,15 @@ export async function clearDarajaCredentials(): Promise<DarajaStatus> {
 export async function testDarajaCredentials(
   input?: Partial<Record<keyof DarajaCredentials, unknown>>,
 ): Promise<{ ok: true; message: string }> {
-  const provided = Boolean(
-    input && (input.consumerKey || input.consumerSecret || input.passkey || input.shortcode),
-  );
-  const creds = provided ? validateDarajaInput(input ?? {}) : await loadDarajaCredentials();
-  if (!creds) throw new DarajaError("No Safaricom keys are saved yet.", 400);
-  await requestAccessToken(creds, { force: true });
+  const provided = Boolean(trimmed(input?.consumerKey) || trimmed(input?.consumerSecret));
+  const keys = provided
+    ? validateDarajaKeys(input ?? {})
+    : await loadDarajaCredentials();
+  if (!keys) throw new DarajaError("No Safaricom keys are saved yet.", 400);
+  await requestAccessToken(keys, { force: true });
   return {
     ok: true,
-    message: "Safaricom accepted the Consumer Key and Secret. The Passkey and Till number are checked when the first real request is sent.",
+    message: "Safaricom accepted the Consumer Key and Secret. The Passkey, Store shortcode and Till number are checked when the first real request is sent.",
   };
 }
 
@@ -666,9 +736,9 @@ export async function chargeDaraja(input: {
   // always has a row to match even if this request is cut off afterwards.
   await sql`
     insert into mpesa_charges
-      (reference, provider, environment, shortcode, phone, amount, status, request_timestamp, device_id)
+      (reference, provider, environment, shortcode, till_number, phone, amount, status, request_timestamp, device_id)
     values
-      (${reference}, 'daraja', ${creds.environment}, ${creds.shortcode}, ${phone}, ${amount}, 'pending', ${timestamp}, ${input.deviceId ?? null})
+      (${reference}, 'daraja', ${creds.environment}, ${creds.businessShortcode}, ${creds.tillNumber}, ${phone}, ${amount}, 'pending', ${timestamp}, ${input.deviceId ?? null})
   `;
 
   let pushed: DarajaCharge;
@@ -749,7 +819,7 @@ export async function checkDarajaCharge(reference: string): Promise<MpesaResult>
   }
 
   const body = buildStkQueryBody({
-    shortcode: row.shortcode || creds.shortcode,
+    businessShortcode: row.shortcode || creds.businessShortcode,
     passkey: creds.passkey,
     timestamp: row.request_timestamp || nairobiTimestamp(),
     checkoutRequestId: row.checkout_request_id,

@@ -7,13 +7,15 @@ import { apiErrorMessage } from "../src/lib/apiError";
 import {
   buildStkPushBody, buildStkQueryBody, callbackUrlFor, DARAJA_TILL_TRANSACTION, DarajaError,
   evaluateCallback, foldStkQuery, nairobiTimestamp, newDarajaReference, normalizeShortcode,
-  parseCallback, requestAccessToken, resetDarajaCache, stkPassword, stkPush,
-  testDarajaCredentials, validateDarajaInput, wholeShillingAmount, type DarajaCredentials,
+  parseCallback, requestAccessToken, resetDarajaCache, SANDBOX_BUSINESS_SHORTCODE, SANDBOX_PASSKEY,
+  SANDBOX_TILL_NUMBER, stkPassword, stkPush, testDarajaCredentials, validateDarajaInput,
+  wholeShillingAmount, type DarajaCredentials,
 } from "../server/daraja";
 import { credentialsKeyReady, open, seal, SecretsError } from "../server/secrets";
 import { db } from "../src/lib/db";
 import {
-  DarajaSetupError, darajaStatus, removeDarajaKeys, saveDarajaKeys, testDarajaKeys,
+  darajaInputReady, DarajaSetupError, darajaStatus, removeDarajaKeys, saveDarajaKeys,
+  testDarajaKeys, type DarajaStatus,
 } from "../src/lib/darajaKeys";
 
 /*
@@ -31,7 +33,8 @@ const KEY_B64 = randomBytes(32).toString("base64");
 
 const creds: DarajaCredentials = {
   environment: "sandbox",
-  shortcode: "174379",
+  businessShortcode: "174379",
+  tillNumber: "174379",
   consumerKey: "ck_test_abc",
   consumerSecret: "cs_test_def",
   passkey: "pass_test_ghi",
@@ -103,38 +106,38 @@ describe("building Safaricom's request", () => {
     expect(stkPassword("174379", "pass_test_ghi", timestamp)).toBe(expected);
   });
 
-  it("builds a Buy Goods STK push with the right parties and a short reference", () => {
+  it("builds a Buy Goods STK push with the Store shortcode as the password and the Till as PartyB", () => {
     const reference = newDarajaReference();
     expect(reference).toMatch(/^DK[0-9A-F]{10}$/);
     expect(reference).toHaveLength(12);
 
     const timestamp = "20260115133045";
     const body = buildStkPushBody({
-      shortcode: "174379", passkey: "pass_test_ghi", timestamp,
+      businessShortcode: "4300000", tillNumber: "4399469", passkey: "pass_test_ghi", timestamp,
       phone: "254712345678", amount: 250, reference,
       callbackUrl: "https://duka.example/api/payments/daraja/callback",
     });
     expect(body).toMatchObject({
-      BusinessShortCode: "174379",
+      BusinessShortCode: "4300000",
       TransactionType: DARAJA_TILL_TRANSACTION,
       Amount: 250,
       PartyA: "254712345678",
-      PartyB: "174379",
+      PartyB: "4399469",
       PhoneNumber: "254712345678",
       CallBackURL: "https://duka.example/api/payments/daraja/callback",
       AccountReference: reference,
       Timestamp: timestamp,
-      Password: stkPassword("174379", "pass_test_ghi", timestamp),
+      Password: stkPassword("4300000", "pass_test_ghi", timestamp),
     });
     expect(body.AccountReference.length).toBeLessThanOrEqual(12);
   });
 
-  it("builds the status query with the same password and timestamp as the push", () => {
+  it("builds the status query with the same Store shortcode, password and timestamp as the push", () => {
     const timestamp = "20260115133045";
-    expect(buildStkQueryBody({ shortcode: "174379", passkey: "pass_test_ghi", timestamp, checkoutRequestId: "ws_CO_1" }))
+    expect(buildStkQueryBody({ businessShortcode: "4300000", passkey: "pass_test_ghi", timestamp, checkoutRequestId: "ws_CO_1" }))
       .toEqual({
-        BusinessShortCode: "174379",
-        Password: stkPassword("174379", "pass_test_ghi", timestamp),
+        BusinessShortCode: "4300000",
+        Password: stkPassword("4300000", "pass_test_ghi", timestamp),
         Timestamp: timestamp,
         CheckoutRequestID: "ws_CO_1",
       });
@@ -148,20 +151,36 @@ describe("building Safaricom's request", () => {
     expect(() => wholeShillingAmount(-5)).toThrow(/nothing to charge/i);
   });
 
-  it("checks the Till number and every key with plain messages", () => {
+  it("checks the Store shortcode, Till number and every key with plain messages", () => {
     expect(normalizeShortcode(" 174379 ")).toBe("174379");
     expect(() => normalizeShortcode("12")).toThrow(/Till number/i);
+    expect(() => normalizeShortcode("12", "Store or Head Office shortcode")).toThrow(/Store or Head Office/i);
+
+    const sandbox = validateDarajaInput({ environment: "sandbox", consumerKey: " ck ", consumerSecret: " cs " });
+    expect(sandbox).toEqual({
+      environment: "sandbox",
+      businessShortcode: SANDBOX_BUSINESS_SHORTCODE,
+      tillNumber: SANDBOX_TILL_NUMBER,
+      consumerKey: "ck",
+      consumerSecret: "cs",
+      passkey: SANDBOX_PASSKEY,
+    });
 
     const full = validateDarajaInput({
-      environment: "live", shortcode: " 174379 ", consumerKey: " ck ", consumerSecret: " cs ", passkey: " pk ",
+      environment: "live", businessShortcode: " 4300000 ", tillNumber: " 4399469 ",
+      consumerKey: " ck ", consumerSecret: " cs ", passkey: " pk ",
     });
-    expect(full).toEqual({ environment: "live", shortcode: "174379", consumerKey: "ck", consumerSecret: "cs", passkey: "pk" });
+    expect(full).toEqual({
+      environment: "live", businessShortcode: "4300000", tillNumber: "4399469",
+      consumerKey: "ck", consumerSecret: "cs", passkey: "pk",
+    });
 
     expect(() => validateDarajaInput({ ...full, environment: "mars" as never })).toThrow(/Sandbox/);
     expect(() => validateDarajaInput({ ...full, consumerKey: " " })).toThrow(/Consumer Key/);
     expect(() => validateDarajaInput({ ...full, consumerSecret: "" })).toThrow(/Consumer Secret/);
     expect(() => validateDarajaInput({ ...full, passkey: "" })).toThrow(/Passkey/);
-    expect(() => validateDarajaInput({ ...full, shortcode: "abc" })).toThrow(/Till number/);
+    expect(() => validateDarajaInput({ ...full, businessShortcode: "abc" })).toThrow(/Store or Head Office/);
+    expect(() => validateDarajaInput({ ...full, tillNumber: "12" })).toThrow(/Till number/);
   });
 
   it("works out the public HTTPS callback from the deployment that received the request", () => {
@@ -368,12 +387,17 @@ describe("who may change the shop's keys", () => {
 describe("the till sending keys once to the server", () => {
   const headersOf = (init: RequestInit) => init.headers as Record<string, string>;
   const input = {
-    environment: "sandbox" as const, shortcode: "174379", consumerKey: "ck", consumerSecret: "cs", passkey: "pk",
+    environment: "sandbox" as const, businessShortcode: "", tillNumber: "",
+    consumerKey: "ck", consumerSecret: "cs", passkey: "",
   };
+  const status = (over: Partial<DarajaStatus> = {}): DarajaStatus => ({
+    configured: true, stored: true, environment: "live", businessShortcode: "4300000",
+    tillNumber: "4399469", updatedAt: 1700000000000, credentialsKey: true, ...over,
+  });
 
   it("uses the setup code header when this till has not paired yet", async () => {
     await db.syncState.clear();
-    const fetchMock = respond({ status: { configured: false, stored: false, environment: null, shortcode: null, updatedAt: null, credentialsKey: true }, message: "saved" });
+    const fetchMock = respond({ status: status({ configured: false, stored: false, environment: null, businessShortcode: null, tillNumber: null }), message: "saved" });
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await saveDarajaKeys(input, "shop-code-123");
@@ -388,11 +412,14 @@ describe("the till sending keys once to the server", () => {
 
   it("uses the till's own token once it is paired", async () => {
     await db.syncState.put({ id: "sync", cursor: 0, deviceId: "d1", token: "tok", lastSyncAt: null, lastError: null });
-    const fetchMock = respond({ configured: true, stored: true, environment: "live", shortcode: "174379", updatedAt: 1700000000000, credentialsKey: true });
+    const fetchMock = respond(status());
     vi.stubGlobal("fetch", fetchMock);
 
-    const status = await darajaStatus();
-    expect(status).toMatchObject({ configured: true, stored: true, environment: "live", shortcode: "174379" });
+    const result = await darajaStatus();
+    expect(result).toMatchObject({
+      configured: true, stored: true, environment: "live",
+      businessShortcode: "4300000", tillNumber: "4399469",
+    });
     expect(headersOf(fetchMock.mock.calls[0][1]).authorization).toBe("Bearer tok");
   });
 
@@ -408,13 +435,40 @@ describe("the till sending keys once to the server", () => {
 
     await testDarajaKeys(input);
     expect(fetchMock.mock.calls[0][1].method).toBe("POST");
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ action: "test", ...input });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({
+      action: "test", environment: "sandbox", consumerKey: "ck", consumerSecret: "cs",
+    });
 
     await testDarajaKeys();
     expect(JSON.parse(String(fetchMock.mock.calls[1][1].body))).toEqual({ action: "test" });
 
     await removeDarajaKeys();
     expect(fetchMock.mock.calls[2][1].method).toBe("DELETE");
+  });
+
+  it("allows sandbox with only a key and secret, and live only with both numbers and a passkey", () => {
+    const base = { businessShortcode: "", tillNumber: "", consumerKey: "", consumerSecret: "", passkey: "" };
+    expect(darajaInputReady({ ...base, environment: "sandbox", consumerKey: "ck", consumerSecret: "cs" })).toBe(true);
+    expect(darajaInputReady({ ...base, environment: "sandbox", consumerKey: "ck" })).toBe(false);
+    expect(darajaInputReady({
+      ...base, environment: "live", consumerKey: "ck", consumerSecret: "cs", passkey: "pk",
+    })).toBe(false);
+    expect(darajaInputReady({
+      ...base, environment: "live", consumerKey: "ck", consumerSecret: "cs", passkey: "pk",
+      businessShortcode: "4300000", tillNumber: "4399469",
+    })).toBe(true);
+  });
+
+  it("lets a saved live setup change its numbers without typing the keys again", () => {
+    const savedLive = status();
+    expect(darajaInputReady({
+      environment: "live", businessShortcode: "4300000", tillNumber: "4399469",
+      consumerKey: "", consumerSecret: "", passkey: "",
+    }, savedLive)).toBe(true);
+    expect(darajaInputReady({
+      environment: "sandbox", businessShortcode: "", tillNumber: "",
+      consumerKey: "", consumerSecret: "", passkey: "",
+    }, savedLive)).toBe(false);
   });
 
   it("repeats the server's plain reason when it refuses, and never reads keys back", async () => {
