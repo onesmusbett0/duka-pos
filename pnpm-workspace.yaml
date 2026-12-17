@@ -1,0 +1,21 @@
+# pnpm settings live here from pnpm 10 onwards, not in .npmrc.
+#
+# This project is a single package, so there is no "packages" list: the file
+# exists for the settings below.
+
+# pnpm 11 refuses a version published in the last day (1440 minutes) by default,
+# because a compromised release is usually noticed and pulled within the hour.
+# Keep the guard, but carve out lucide-react, which ships a new version most days
+# and is the icon set this app is built on. Without the carve-out every install
+# right after a lucide release fails the lockfile check and the project cannot
+# even start.
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - lucide-react
+
+# Dependency install scripts do not run unless they are named here, which is the
+# safe default. esbuild is the one that genuinely needs its script: the installer
+# puts the platform binary in place, and without it Vite cannot build. Nothing
+# else in this tree has a build script worth reviewing.
+allowBuilds:
+  esbuild: true

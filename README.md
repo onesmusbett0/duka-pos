@@ -10,18 +10,20 @@ your own shop in three steps.
 ## Running it
 
 ```bash
-npm install
-npm run dev      # develop
-npm run build    # production build
-npx vitest run   # money, VAT, scanning and printing tests
-npx tsc --noEmit # typecheck
+pnpm install
+pnpm dev         # develop
+pnpm build       # production build
+pnpm test        # money, VAT, scanning and printing tests
+pnpm typecheck   # tsc --noEmit
 ```
 
-This project uses npm and only npm on purpose: `package-lock.json` is the single
-lockfile, and two package managers once left a stale install behind. Running
-`pnpm` here makes it resolve its own tree and then apply its own supply-chain
-rules - which can reject a perfectly good package just for being published in the
-last day - so use the commands above.
+pnpm is the package manager here, and `pnpm-lock.yaml` is the only lockfile.
+`pnpm-workspace.yaml` holds the two settings pnpm 11 needs to install this tree:
+`minimumReleaseAge` (a version less than a day old is refused, because a
+compromised release is usually pulled within the hour) with `lucide-react`
+excluded, since that icon set ships a new version most days and the check would
+otherwise block every install right after a release; and `allowBuilds`, which
+lets esbuild run the install script that puts its platform binary in place.
 
 A note on the stack: the brief asked for Next.js, but this environment ships
 React with Vite, so the screen is a Vite single-page app while the server side
@@ -49,8 +51,8 @@ integration) holding the same six tables plus `devices`. The schema is
   other till and a row that never arrived looks identical otherwise.
 
 ```bash
-npm run db:migrate   # apply db/schema.sql
-npm run db:verify    # check the sequence, the write guard and tombstones
+pnpm db:migrate   # apply db/schema.sql
+pnpm db:verify    # check the sequence, the write guard and tombstones
 ```
 
 Both read `DATABASE_URL` from `.env.local`, which Vercel's integration fills in.
