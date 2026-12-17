@@ -4,7 +4,7 @@ import {
   chargeMpesa, emailFor, fromSubunit, mpesaCodeFrom, mpesaState, PaystackError,
   paystackConfigured, paystackMode, toSubunit, verifyMpesa,
 } from "../server/paystack";
-import { checkMpesaPayment, PaymentsError, refreshPaymentCheck, shopPayments, startMpesaPayment, waitForMpesa, type MpesaCheck } from "../src/lib/payments";
+import { checkMpesaPayment, PaymentsError, providerLabel, refreshPaymentCheck, shopPayments, startMpesaPayment, waitForMpesa, type MpesaCheck } from "../src/lib/payments";
 import { formatPhone, isKenyanPhone, normalizePhone } from "../shared/phone";
 import { db } from "../src/lib/db";
 
@@ -296,15 +296,39 @@ describe("waiting for the customer's answer", () => {
 });
 
 describe("asking the server how it takes money", () => {
-  it("reads the mode from the health answer", async () => {
+  it("reads the mode and provider from the health answer", async () => {
     refreshPaymentCheck();
-    vi.stubGlobal("fetch", respond({ ok: true, env: { paystack: true, paystackMode: "test" } }));
-    expect(await shopPayments()).toEqual({ configured: true, mode: "test", reachable: true });
+    vi.stubGlobal("fetch", respond({ ok: true, env: { paystack: true, paystackMode: "test", daraja: false, darajaMode: null } }));
+    expect(await shopPayments()).toEqual({ configured: true, mode: "test", provider: "paystack", reachable: true });
+  });
+
+  it("uses Safaricom Daraja ahead of Paystack when the shop has saved keys", async () => {
+    refreshPaymentCheck();
+    vi.stubGlobal("fetch", respond({ ok: true, env: { paystack: true, paystackMode: "live", daraja: true, darajaMode: "test" } }));
+    expect(await shopPayments()).toEqual({ configured: true, mode: "test", provider: "daraja", reachable: true });
+  });
+
+  it("uses live Daraja when its keys are live", async () => {
+    refreshPaymentCheck();
+    vi.stubGlobal("fetch", respond({ ok: true, env: { paystack: false, paystackMode: null, daraja: true, darajaMode: "live" } }));
+    expect(await shopPayments()).toEqual({ configured: true, mode: "live", provider: "daraja", reachable: true });
+  });
+
+  it("says no provider when neither is set up", async () => {
+    refreshPaymentCheck();
+    vi.stubGlobal("fetch", respond({ ok: true, env: { paystack: false, paystackMode: null, daraja: false, darajaMode: null } }));
+    expect(await shopPayments()).toEqual({ configured: false, mode: null, provider: null, reachable: true });
+  });
+
+  it("names each provider plainly for the counter", () => {
+    expect(providerLabel("daraja")).toBe("Safaricom");
+    expect(providerLabel("paystack")).toBe("Paystack");
+    expect(providerLabel(null)).toBe("The payment provider");
   });
 
   it("says the server could not be asked, rather than that it said no", async () => {
     refreshPaymentCheck();
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
-    expect(await shopPayments()).toEqual({ configured: false, mode: null, reachable: false });
+    expect(await shopPayments()).toEqual({ configured: false, mode: null, provider: null, reachable: false });
   });
 });

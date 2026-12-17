@@ -6,9 +6,14 @@
  * present. Meant for a browser check after deploying, and for the client to
  * notice a misconfigured server before it tries to sync a day of sales - or to
  * offer online M-Pesa only when the shop has somewhere to charge it.
+ *
+ * For Safaricom Daraja the keys live in the database (sealed), not in the
+ * environment, so this reports whether a complete usable set is saved and in
+ * which mode. It never reports the keys themselves.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { db } from "../server/db.js";
+import { darajaStatus } from "../server/daraja.js";
 import { fail, send } from "../server/http.js";
 import { paystackConfigured, paystackMode } from "../server/paystack.js";
 
@@ -21,7 +26,11 @@ export default async function handler(_req: IncomingMessage, res: ServerResponse
     `) as { table_name: string }[];
 
     const tables = rows.map((row) => row.table_name).filter((name) => name !== "sync_seq");
-    const expected = ["devices", "expenses", "products", "sale_items", "sales", "settings", "stock_movements"];
+    const expected = [
+      "devices", "expenses", "mpesa_charges", "payment_credentials",
+      "products", "sale_items", "sales", "settings", "stock_movements",
+    ];
+    const daraja = await darajaStatus();
 
     send(res, 200, {
       ok: expected.every((name) => tables.includes(name)),
@@ -36,6 +45,9 @@ export default async function handler(_req: IncomingMessage, res: ServerResponse
         blobToken: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
         paystack: paystackConfigured(),
         paystackMode: paystackMode(),
+        daraja: daraja.configured,
+        darajaMode: daraja.configured ? (daraja.environment === "live" ? "live" : "test") : null,
+        darajaCredentialsKey: daraja.credentialsKey,
       },
     });
   } catch (error) {

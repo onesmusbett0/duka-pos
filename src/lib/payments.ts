@@ -1,24 +1,26 @@
 /*
  * Paying by M-Pesa, from the till's side.
  *
- * The till asks this shop's own server to start the payment, the server asks
- * Paystack, and Paystack pushes the prompt straight to the customer's phone.
- * Nothing here ever sees a secret key, and no Paystack window or redirect is
- * opened - the cashier is at a counter with a customer in front of them.
+ * The till asks this shop's own server to start the payment. The server asks
+ * whichever provider the shop has set up - Safaricom Daraja straight to the
+ * shop's Till, or Paystack as the fallback - and that provider pushes the
+ * prompt straight to the customer's phone. Nothing here ever sees a secret
+ * key, and no provider window or redirect is opened: the cashier is at a
+ * counter with a customer in front of them.
  *
  * The money moves on the customer's phone, not in the request that starts it, so
  * after the prompt has been sent this waits and asks the server what happened,
- * a few seconds at a time, for as long as Paystack gives a customer to approve
- * (about three minutes). It never blocks the till: the whole thing can be
- * abandoned and the sale taken another way.
+ * a few seconds at a time, for as long as the provider gives a customer to
+ * approve (about three minutes). It never blocks the till: the whole thing can
+ * be abandoned and the sale taken another way.
  */
 import { normalizePhone } from "../../shared/phone";
 import { db } from "./db";
 import type { MpesaProvider, MpesaSignal } from "./hardware";
 
-/** How long Paystack gives a customer to approve, plus a little slack. */
+/** How long the provider gives a customer to approve, plus a little slack. */
 const WAIT_MS = 185_000;
-/** Often enough to feel immediate, rarely enough to be kind to Paystack. */
+/** Often enough to feel immediate, rarely enough to be kind to the provider. */
 const POLL_MS = 4_000;
 
 export class PaymentsError extends Error {
@@ -28,35 +30,59 @@ export class PaymentsError extends Error {
   }
 }
 
+export type PaymentProviderId = "daraja" | "paystack";
+
 export interface ShopPayments {
-  /** Does the shop's server hold a Paystack key? */
+  /** Can this deployment take online M-Pesa at all? */
   configured: boolean;
-  /** Test or live, so the shop can see which one it is charging with. */
+  /** Test (Paystack test key or Daraja sandbox) or live. */
   mode: "test" | "live" | null;
+  /** Which provider the server will use for the next charge. */
+  provider: PaymentProviderId | null;
   /** False when the server could not be asked at all, which is not the same as "no". */
   reachable: boolean;
 }
 
+/** Plain name for the provider, for messages shown at the counter. */
+export const providerLabel = (provider: PaymentProviderId | null): string =>
+  provider === "daraja" ? "Safaricom" : provider === "paystack" ? "Paystack" : "The payment provider";
+
 let cached: ShopPayments | null = null;
 
 /**
- * Whether this deployment can take online payments at all.
+ * Whether this deployment can take online payments, and through which provider.
  *
  * Asked of the server rather than guessed. A connected shop stays connected for
  * the session, but a "no" is never remembered: the answer may simply have been
- * an offline moment, and the next look should ask again. The answer is only a
- * boolean and a mode, never the key.
+ * an offline moment, and the next look should ask again. The answer is only
+ * booleans and modes, never a key.
+ *
+ * Safaricom Daraja wins when the shop has saved its own Till keys, because
+ * that is the one that shows the shop's name and pays straight to the Till.
+ * Paystack stays as the fallback when those keys are not there.
  */
 export async function shopPayments(): Promise<ShopPayments> {
   if (cached?.configured) return cached;
   try {
     const response = await fetch("/api/health", { headers: { accept: "application/json" } });
-    const body = (await response.json()) as { env?: { paystack?: boolean; paystackMode?: string | null } };
-    const mode = body?.env?.paystackMode;
-    cached = { configured: Boolean(body?.env?.paystack), mode: mode === "live" || mode === "test" ? mode : null, reachable: true };
+    const body = (await response.json()) as {
+      env?: {
+        paystack?: boolean;
+        paystackMode?: string | null;
+        daraja?: boolean;
+        darajaMode?: string | null;
+      };
+    };
+    const env = body?.env ?? {};
+    const darajaMode = env.daraja && (env.darajaMode === "live" || env.darajaMode === "test") ? env.darajaMode : null;
+    const paystackMode = env.paystack && (env.paystackMode === "live" || env.paystackMode === "test") ? env.paystackMode : null;
+
+    if (darajaMode) cached = { configured: true, mode: darajaMode, provider: "daraja", reachable: true };
+    else if (paystackMode) cached = { configured: true, mode: paystackMode, provider: "paystack", reachable: true };
+    else cached = { configured: false, mode: null, provider: null, reachable: true };
   } catch {
     // Offline, or the server is having a bad day. The till still sells.
-    return { configured: false, mode: null, reachable: false };
+    return { configured: false, mode: null, provider: null, reachable: false };
   }
   return cached;
 }
@@ -171,14 +197,14 @@ export async function waitForMpesa(reference: string, signal: MpesaSignal, optio
   return null;
 }
 
-/** The real thing: an STK push, then watch for the customer's answer. */
-export const paystackMpesa: MpesaProvider = {
+/** The real thing: the server pushes the prompt, then this watches for the answer. */
+export const onlineMpesa: MpesaProvider = {
   live: true,
   async requestPayment(phone, amount, signal: MpesaSignal) {
     const started = await startMpesaPayment(phone, amount);
     const settled = await waitForMpesa(started.reference, signal, { check: checkMpesaPayment });
 
-    // Either the shopkeeper stopped waiting, or Paystack's window closed. The
+    // Either the shopkeeper stopped waiting, or the provider's window closed. The
     // reference is handed back so the answer can still be fetched by hand.
     if (!settled) return { outcome: signal.cancel ? "cancelled" : "timeout", reference: started.reference };
     if (settled.state === "paid") {

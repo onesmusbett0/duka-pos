@@ -65,4 +65,24 @@ export async function enroll(name: string, code: string): Promise<{ id: string; 
   return { id, token };
 }
 
+/**
+ * Lets either a paired till or someone holding the shop's setup code change
+ * the server-side payment keys. Pairing is preferred for everyday use; the
+ * setup code is what lets the onboarding screen save keys before this till has
+ * enrolled. A wrong setup code gets the same refusal as no code at all.
+ */
+export async function requireAdmin(req: IncomingMessage): Promise<{ kind: "device" | "setup"; label: string }> {
+  if (req.headers.authorization) {
+    const device = await requireDevice(req);
+    return { kind: "device", label: device.id };
+  }
+  const header = req.headers["x-shop-setup-code"];
+  const supplied = String(Array.isArray(header) ? header[0] : header ?? "");
+  const expected = process.env.SHOP_SETUP_CODE;
+  if (!expected || !supplied || !sameSecret(supplied, expected)) {
+    throw new Unauthorized("Only a paired till or the shop's setup code can change payment keys");
+  }
+  return { kind: "setup", label: "setup-code" };
+}
+
 export const newDeviceId = () => crypto.randomUUID();

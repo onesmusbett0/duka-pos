@@ -82,9 +82,10 @@ create index if not exists sales_created_idx on sales (created_at desc);
 create index if not exists sales_receipt_idx on sales (receipt_no);
 create index if not exists sales_seq_idx on sales (server_seq);
 
--- Added after the first release. The Paystack reference behind an online M-Pesa
--- payment, so a sale can be found in the dashboard later even though the phone
--- shows a different M-Pesa code. Null whenever the shop was not paid online.
+-- Added after the first release. The online M-Pesa reference behind a sale (a
+-- Paystack reference, or a Daraja AccountReference starting with DK), so a
+-- sale can be found later even though the phone shows a different M-Pesa code.
+-- Null whenever the shop was not paid online.
 alter table sales add column if not exists mpesa_ref text;
 
 create table if not exists sale_items (
@@ -146,6 +147,50 @@ create table if not exists settings (
   deleted     boolean not null default false
 );
 create index if not exists settings_seq_idx on settings (server_seq);
+
+-- Safaricom Daraja keys the shop types in at onboarding or later in Settings.
+-- This table is deliberately not part of the sync tables: keys are sent once
+-- from the browser to the server, sealed with AES-256-GCM in server/secrets.ts,
+-- and only the server ever opens them. They never reach IndexedDB, a backup
+-- file, another till, or the health check.
+create table if not exists payment_credentials (
+  id              text primary key,
+  provider        text not null default 'daraja',
+  environment     text not null default 'sandbox',
+  shortcode       text not null default '',
+  consumer_key    text not null default '',
+  consumer_secret text not null default '',
+  passkey         text not null default '',
+  updated_at      timestamptz not null default now(),
+  updated_by      text
+);
+
+-- Every online M-Pesa attempt started through Safaricom Daraja. The row is
+-- written before the STK prompt goes out, so both Safaricom's callback and the
+-- till's status checks always have something to match against.
+create table if not exists mpesa_charges (
+  reference           text primary key,
+  provider            text not null default 'daraja',
+  environment         text not null default 'sandbox',
+  shortcode           text not null default '',
+  phone               text not null default '',
+  amount              numeric(12,2) not null default 0,
+  amount_paid         numeric(12,2),
+  status              text not null default 'pending',
+  merchant_request_id text,
+  checkout_request_id text,
+  request_timestamp   text,
+  result_code         text,
+  result_desc         text,
+  mpesa_code          text,
+  device_id           text,
+  callback_payload    jsonb,
+  callback_at         timestamptz,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()
+);
+create index if not exists mpesa_charges_checkout_idx on mpesa_charges (checkout_request_id);
+create index if not exists mpesa_charges_created_idx on mpesa_charges (created_at desc);
 
 -- Every write takes the next number, so a pull cursor of "what I have seen" is
 -- never ambiguous, whatever order two tills happen to commit in.

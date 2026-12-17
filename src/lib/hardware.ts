@@ -48,8 +48,9 @@ export interface MpesaProvider {
 }
 
 /**
- * Demo provider, so the sample shop still shows both outcomes. The real Paystack
- * provider in ./payments.ts drops in behind this same interface.
+ * Demo provider, so the sample shop still shows both outcomes. The real online
+ * provider (Safaricom or Paystack) in ./payments.ts drops in behind this same
+ * interface.
  */
 export const mockMpesa: MpesaProvider = {
   live: false,

@@ -14,9 +14,10 @@ import { useSyncStatus } from "./hooks/useSyncStatus";
 import { useBarcodeScanner } from "./hooks/useBarcodeScanner";
 import { useCart } from "./stores/cart";
 import {
-  Logo, Primary, Secondary, Thumb, Toggle, inputCls, labelCls,
+  Logo, Primary, Secondary, Segmented, Thumb, Toggle, inputCls, labelCls,
   type AppCtx, type CameraState, type DrawerState, type Screen, type ToastOpts,
 } from "./components/shared";
+import { saveDarajaKeys, type DarajaInput } from "./lib/darajaKeys";
 import { CameraDialog, PaymentDialog, ProductDrawer } from "./components/dialogs";
 import { Products, Sell } from "./components/screens";
 import { Reports, SettingsScreen } from "./components/reports";
@@ -135,7 +136,17 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
   const [code, setCode] = useState("");
   const [vat, setVat] = useState(true);
   const [kraPin, setKraPin] = useState("");
+  const [mpesa, setMpesa] = useState<DarajaInput>({
+    environment: "sandbox", shortcode: "", consumerKey: "", consumerSecret: "", passkey: "",
+  });
+  const [setupCode, setSetupCode] = useState("");
+  const [mpesaNote, setMpesaNote] = useState("");
+  const [savingMpesa, setSavingMpesa] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const mpesaFilled = Boolean(mpesa.shortcode || mpesa.consumerKey || mpesa.consumerSecret || mpesa.passkey);
+  const mpesaReady = /^\d{5,8}$/.test(mpesa.shortcode)
+    && Boolean(mpesa.consumerKey.trim() && mpesa.consumerSecret.trim() && mpesa.passkey.trim() && setupCode.trim());
 
   async function finish(demo = false) {
     setBusy(true);
@@ -149,9 +160,33 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
     });
   }
 
-  const steps = ["Your shop", "Passcode", "VAT"];
+  /** Sends the Safaricom keys to the shop's server once, then opens the shop. */
+  async function finishWithKeys() {
+    if (!mpesaReady || savingMpesa || busy) return;
+    setSavingMpesa(true);
+    setMpesaNote("");
+    try {
+      await saveDarajaKeys({
+        environment: mpesa.environment,
+        shortcode: mpesa.shortcode.trim(),
+        consumerKey: mpesa.consumerKey.trim(),
+        consumerSecret: mpesa.consumerSecret.trim(),
+        passkey: mpesa.passkey.trim(),
+      }, setupCode.trim());
+      // The keys live on the shop's server now; nothing secret stays in memory here.
+      setMpesa({ environment: "sandbox", shortcode: "", consumerKey: "", consumerSecret: "", passkey: "" });
+      setSetupCode("");
+      setSavingMpesa(false);
+      await finish(false);
+    } catch (error) {
+      setSavingMpesa(false);
+      setMpesaNote((error as Error).message);
+    }
+  }
+
+  const steps = ["Your shop", "Passcode", "VAT", "M-Pesa"];
   return (
-    <AuthFrame note="Three small questions, then you're selling. Your products and sales stay on this device.">
+    <AuthFrame note="Four small steps, then you're selling. Your products and sales stay on this device.">
       <div className="mx-auto w-full max-w-[400px]">
         <div className="flex items-center gap-3.5">
           <Logo size={46} />
@@ -161,7 +196,7 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
           </div>
         </div>
 
-        <div className="mt-9 flex items-center gap-2" aria-label={`Step ${step + 1} of 3: ${steps[step]}`}>
+        <div className="mt-9 flex items-center gap-2" aria-label={`Step ${step + 1} of ${steps.length}: ${steps[step]}`}>
           {steps.map((label, i) => (
             <div key={label} className="flex-1">
               <span className={`block h-1.5 rounded-full transition-colors duration-300 ${i <= step ? "bg-accent" : "bg-line"}`} />
@@ -217,19 +252,87 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
                 <p className="mt-5 text-sm text-muted">Money is in KES, always. No settings safari required.</p>
               </div>
             )}
+            {step === 3 && (
+              <div>
+                <h1 className="text-[28px] font-bold leading-9">Get paid straight to your Till</h1>
+                <p className="mt-2 text-[15px] leading-6 text-muted">
+                  Optional. Add your Safaricom Daraja keys and the M-Pesa prompt shows your shop's name, with the money
+                  going straight to your Till. You can also add them later in Settings, then Online payments.
+                </p>
+                <div className="mt-5 space-y-4">
+                  <div>
+                    <span className={labelCls}>Are these keys for testing or real payments?</span>
+                    <Segmented value={mpesa.environment} onChange={(v) => setMpesa({ ...mpesa, environment: v })} layoutKey="setup-daraja-env"
+                      options={[{ value: "sandbox", label: "Sandbox (testing)" }, { value: "live", label: "Live (real money)" }]} />
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="s-till">Till number</label>
+                    <input id="s-till" inputMode="numeric" autoComplete="off" value={mpesa.shortcode}
+                      onChange={(e) => setMpesa({ ...mpesa, shortcode: e.target.value.replace(/\D/g, "").slice(0, 8) })}
+                      placeholder="e.g. 174379" className={`${inputCls} tnum max-w-[200px] font-mono`} />
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="s-consumer-key">Consumer key</label>
+                    <input id="s-consumer-key" autoComplete="off" spellCheck={false} value={mpesa.consumerKey}
+                      onChange={(e) => setMpesa({ ...mpesa, consumerKey: e.target.value })}
+                      placeholder="Paste from the Daraja portal" className={`${inputCls} font-mono text-sm`} />
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="s-consumer-secret">Consumer secret</label>
+                    <input id="s-consumer-secret" type="password" autoComplete="off" spellCheck={false} value={mpesa.consumerSecret}
+                      onChange={(e) => setMpesa({ ...mpesa, consumerSecret: e.target.value })}
+                      placeholder="Paste from the Daraja portal" className={`${inputCls} font-mono text-sm`} />
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="s-passkey">Passkey</label>
+                    <input id="s-passkey" type="password" autoComplete="off" spellCheck={false} value={mpesa.passkey}
+                      onChange={(e) => setMpesa({ ...mpesa, passkey: e.target.value })}
+                      placeholder="Paste from the Daraja portal" className={`${inputCls} font-mono text-sm`} />
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="s-setup-code">Shop setup code</label>
+                    <input id="s-setup-code" type="password" autoComplete="off" spellCheck={false} value={setupCode}
+                      onChange={(e) => setSetupCode(e.target.value)}
+                      placeholder="Only needed to save keys now" className={`${inputCls} font-mono`} />
+                  </div>
+                </div>
+                <p className="mt-4 text-sm leading-5 text-muted">
+                  The keys go once to your shop's server and are locked there. This browser never keeps them, and they
+                  are not in backups or sync. The setup code is how the server knows it's really you before this till
+                  has paired.
+                </p>
+              </div>
+            )}
           </motion.div>
         </AnimatePresence>
 
+        {mpesaNote && <p className="mt-4 text-sm font-medium text-danger" role="alert">{mpesaNote}</p>}
         <div className="mt-6 flex gap-3">
-          {step > 0 && <Secondary onClick={() => setStep(step - 1)}>Back</Secondary>}
-          {step < 2 ? (
+          {step > 0 && <Secondary onClick={() => { setMpesaNote(""); setStep(step - 1); }} disabled={savingMpesa}>Back</Secondary>}
+          {step < 3 ? (
             <Primary className="h-14 flex-1 text-[17px]" disabled={step === 1 && code.length !== 6} onClick={() => setStep(step + 1)}>
               Continue
+            </Primary>
+          ) : mpesaFilled ? (
+            <Primary className="h-14 flex-1 text-[17px]" disabled={!mpesaReady || busy || savingMpesa} onClick={finishWithKeys}>
+              {savingMpesa ? "Saving keys..." : "Save keys and open my shop"}
             </Primary>
           ) : (
             <Primary className="h-14 flex-1 text-[17px]" disabled={busy} onClick={() => finish(false)}>Open my shop</Primary>
           )}
         </div>
+        {step === 3 && mpesaFilled && !mpesaReady && (
+          <p className="mt-4 text-center text-sm text-muted">Fill in every field and the shop setup code, or skip for now and add them in Settings.</p>
+        )}
+        {step === 3 && mpesaFilled && (
+          <button onClick={() => finish(false)} disabled={busy || savingMpesa}
+            className="mx-auto mt-4 block text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline">
+            Skip M-Pesa - open my shop without it
+          </button>
+        )}
+        {step === 3 && !mpesaFilled && (
+          <p className="mt-4 text-center text-sm text-muted">No keys handy? Skip this and add them later in Settings, then Online payments.</p>
+        )}
         {step === 0 && (
           <button onClick={() => finish(true)} disabled={busy}
             className="mx-auto mt-6 block text-[15px] font-semibold text-accent hover:text-accent-hover">

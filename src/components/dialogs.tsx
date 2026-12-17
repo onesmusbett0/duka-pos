@@ -9,7 +9,7 @@ import { cartTotals, kes, marginPercent } from "../lib/money";
 import { uid, type Category, type PaymentMethod, type Product, type SaleWithItems } from "../lib/db";
 import { salesRepo, productsRepo } from "../lib/repositories";
 import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, whatsAppLink, type MpesaSignal } from "../lib/hardware";
-import { checkMpesaPayment, isDemoTill, paystackMpesa, shopPayments } from "../lib/payments";
+import { checkMpesaPayment, isDemoTill, onlineMpesa, providerLabel, shopPayments, type PaymentProviderId } from "../lib/payments";
 import { formatPhone, isKenyanPhone, normalizePhone } from "../../shared/phone";
 import { isPaired } from "../lib/sync/engine";
 import { downloadReceiptPdf } from "../lib/receiptPdf";
@@ -55,8 +55,9 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   const [note, setNote] = useState("");
   const [reference, setReference] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  // How this shop can take M-Pesa: real Paystack, the demo, or nothing at all.
+  // How this shop can take M-Pesa: online (Safaricom or Paystack), the demo, or nothing at all.
   const [payments, setPayments] = useState<"checking" | "live" | "demo" | "off" | "offline" | "unpaired">("checking");
+  const [payWith, setPayWith] = useState<PaymentProviderId | null>(null);
   const [sale, setSale] = useState<SaleWithItems | null>(null);
   const [busy, setBusy] = useState(false);
   const signal = useRef<MpesaSignal>({});
@@ -74,7 +75,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   const phoneOk = isKenyanPhone(phone);
   const cleanPhone = normalizePhone(phone) ?? undefined;
   const canSend = payments === "live" || payments === "demo";
-  const provider = payments === "live" ? paystackMpesa : mockMpesa;
+  const mpesaProvider = payments === "live" ? onlineMpesa : mockMpesa;
 
   // A split charges only what the cash leaves behind. The amount is frozen at
   // the moment the request goes out, so nothing typed afterwards can change
@@ -93,6 +94,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
     (async () => {
       const [shop, paired] = await Promise.all([shopPayments(), isPaired()]);
       if (!alive) return;
+      setPayWith(shop.provider);
       if (!shop.configured) {
         // The demo sample has a number ready to go; a real shop must type the
         // customer's own, because a prefilled one could belong to a stranger.
@@ -133,7 +135,8 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   /** A payment that claims to have succeeded must have taken the right money. */
   function amountNote(paid: number | undefined, expected: number): string | null {
     if (paid === undefined || Math.abs(paid - expected) <= 0.01) return null;
-    return `Paystack recorded ${kes(paid)} for this payment, but ${kes(expected)} was asked for. Check the Paystack dashboard before finishing this one by hand.`;
+    const where = payWith === "daraja" ? "Safaricom M-Pesa statement" : "Paystack dashboard";
+    return `${providerLabel(payWith)} recorded ${kes(paid)} for this payment, but ${kes(expected)} was asked for. Check the ${where} before finishing this one by hand.`;
   }
 
   /** Records the sale once the money is in, whether it was split or not. */
@@ -161,7 +164,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
     setNote(""); setReference(null); setMpesa("waiting");
     signal.current = {};
     try {
-      const result = await provider.requestPayment(phone, charged.current.amount, signal.current);
+      const result = await mpesaProvider.requestPayment(phone, charged.current.amount, signal.current);
       if (result.outcome === "paid") {
         const mismatch = amountNote(result.amount, charged.current.amount);
         if (mismatch) { setNote(mismatch); setReference(result.reference ?? null); setMpesa("failed"); return; }
@@ -354,6 +357,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                           : payments === "live"
                             ? `A request for ${kes(mpesaAmount)} goes to ${formatPhone(phone)}. They enter their M-Pesa PIN.`
                             : "Demo shop: the request is pretend and no money moves."}
+                        {payments === "live" && payWith === "daraja" && phoneOk ? " It goes straight to the shop's Till." : ""}
                       </p>
                     </>
                   ) : (
@@ -407,7 +411,11 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                         <button className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
                           onClick={() => { signal.current.cancel = true; }}>Stop waiting</button>
                       </div>
-                      <p className="mt-4 text-[13px] text-muted">The prompt shows "Paystack", not the shop's name.</p>
+                      <p className="mt-4 text-[13px] text-muted">
+                        {payWith === "daraja"
+                          ? "The prompt shows the shop's name and pays straight into its Till."
+                          : "The prompt shows \"Paystack\", not the shop's name."}
+                      </p>
                     </>
                   ) : (
                     <div className="mt-6 flex items-center justify-center gap-5 text-sm">
