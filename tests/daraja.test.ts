@@ -334,6 +334,18 @@ describe("talking to Safaricom", () => {
     vi.stubGlobal("fetch", respond({ error: "invalid_client", error_description: "Invalid credentials" }, 400));
     await expect(testDarajaCredentials({ ...creds })).rejects.toThrow(/Invalid credentials/);
   });
+
+  it("says plainly when the server cannot reach Safaricom, and names Live or Sandbox on a key refusal", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+    await expect(requestAccessToken({ ...creds, consumerKey: "ck_net" }, { force: true }))
+      .rejects.toThrow(/could not be reached from the shop's server/);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 400 })));
+    await expect(testDarajaCredentials({ ...creds, environment: "live", consumerKey: "ck_live" }))
+      .rejects.toThrow(/match the Live app on the Daraja portal/);
+    log.mockRestore();
+  });
 });
 
 describe("who may change the shop's keys", () => {

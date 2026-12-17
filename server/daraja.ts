@@ -184,6 +184,12 @@ function upstreamMessage(body: Record<string, unknown> | null, fallback: string)
   return typeof message === "string" && message.trim() ? message.trim() : fallback;
 }
 
+/** A short, secret-free description of a failed network call for the server log. */
+function describeError(error: unknown): string {
+  const e = error as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+  return [e?.name, e?.message, e?.cause?.code, e?.cause?.message].filter(Boolean).join(" | ");
+}
+
 /** Folds an STK status query into paid, pending or failed, never guessing at a loss. */
 export function foldStkQuery(
   body: Record<string, unknown> | null,
@@ -347,16 +353,20 @@ export async function requestAccessToken(
     response = await fetch(`${darajaBase(creds.environment)}/oauth/v1/generate?grant_type=client_credentials`, {
       method: "GET",
       headers: { authorization: `Basic ${auth}`, accept: "application/json" },
+      signal: AbortSignal.timeout(15_000),
     });
-  } catch {
-    throw new DarajaError("Safaricom could not be reached. Check the internet connection.");
+  } catch (error) {
+    console.error("[daraja] OAuth request to Safaricom failed:", describeError(error));
+    throw new DarajaError("Safaricom's servers could not be reached from the shop's server. Try again in a moment.");
   }
 
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   const token = body?.access_token;
   if (!response.ok || typeof token !== "string" || !token) {
+    const reason = upstreamMessage(body, `HTTP ${response.status}`);
+    console.error("[daraja] OAuth refused:", response.status, reason);
     throw new DarajaError(
-      `Safaricom did not accept these keys: ${upstreamMessage(body, `HTTP ${response.status}`)}`,
+      `Safaricom did not accept these keys: ${reason}. Check they match the ${creds.environment === "live" ? "Live" : "Sandbox"} app on the Daraja portal.`,
       response.status >= 400 && response.status < 500 ? 400 : 502,
     );
   }
@@ -384,9 +394,11 @@ async function darajaPost(
           accept: "application/json",
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15_000),
       });
-    } catch {
-      throw new DarajaError("Safaricom could not be reached. Check the internet connection.");
+    } catch (error) {
+      console.error(`[daraja] ${path} request to Safaricom failed:`, describeError(error));
+      throw new DarajaError("Safaricom's servers could not be reached from the shop's server. Try again in a moment.");
     }
     const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     return { status: response.status, ok: response.ok, body };
