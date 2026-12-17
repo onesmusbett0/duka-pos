@@ -400,6 +400,12 @@ export default function App() {
 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => { if (settings) document.documentElement.dataset.theme = settings.theme; }, [settings?.theme]);
+  // The tab title carries the shop's name so it's honest wherever you are:
+  // DukaOS - Njeri Mall, DukaOS - Mwangi Mart, etc.
+  useEffect(() => {
+    if (settings?.shopName) document.title = `DukaOS - ${settings.shopName}`;
+    else document.title = "DukaOS";
+  }, [settings?.shopName]);
 
   // The till keeps selling whether or not this ever reaches the shop. When a
   // sync does bring something back, the screens are told to re-read.
