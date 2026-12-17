@@ -135,6 +135,32 @@ export const expensesRepo = {
   },
 };
 
+export interface ShopContents {
+  settings: Settings;
+  products: Product[];
+  sales: SaleWithItems[];
+  expenses: Expense[];
+}
+
+/**
+ * Everything the screens need, read in one go.
+ *
+ * Settings go first, on their own, and that ordering is load bearing. On a brand
+ * new till `settingsRepo.get()` is the call that stocks the sample shop, and the
+ * shelves used to be read at the same moment: they came back empty while the
+ * settings arrived fine, so the very first launch showed a shop with no products
+ * (and no sales or expenses in Reports) until the page was refreshed, by which
+ * point the seeding had finished. Reading in sequence means the shop is already
+ * stocked when the shelves are read.
+ */
+export async function readShop(): Promise<ShopContents> {
+  const settings = await settingsRepo.get();
+  const [products, sales, expenses] = await Promise.all([
+    productsRepo.list(), salesRepo.list(), expensesRepo.list(),
+  ]);
+  return { settings, products, sales, expenses };
+}
+
 /* ---------------- Backup: one JSON file, the whole shop ---------------- */
 
 interface BackupFile {

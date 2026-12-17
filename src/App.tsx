@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { EASE, fadeRise } from "./lib/motion";
 import { hashPasscode, verifyPasscode, type Expense, type Product, type SaleWithItems, type Settings } from "./lib/db";
-import { expensesRepo, productsRepo, salesRepo, settingsRepo } from "./lib/repositories";
+import { readShop, settingsRepo } from "./lib/repositories";
 import { beep, hardwareSupport } from "./lib/hardware";
 import { startAutoSync, status, subscribe } from "./lib/sync/engine";
 import { timeAgo } from "./lib/timeAgo";
@@ -273,7 +273,9 @@ export default function App() {
   const syncState = useSyncStatus();
 
   const refresh = useCallback(async () => {
-    const [s, p, allSales, e] = await Promise.all([settingsRepo.get(), productsRepo.list(), salesRepo.list(), expensesRepo.list()]);
+    // One call, because the order matters: reading settings is what stocks a
+    // brand new till, so the shelves must be read only after it has finished.
+    const { settings: s, products: p, sales: allSales, expenses: e } = await readShop();
     settingsRef.current = s;
     setSettings(s); setProducts(p); setSales(allSales); setExpenses(e);
   }, []);
