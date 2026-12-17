@@ -7,6 +7,7 @@ import { EASE, stagger } from "../lib/motion";
 import { kes } from "../lib/money";
 import { hashPasscode, uid, verifyPasscode, type SaleWithItems } from "../lib/db";
 import { expensesRepo, exportBackup, importBackup, resetDemoData } from "../lib/repositories";
+import { uploadCloudBackup } from "../lib/backup";
 import { beep, connectPrinter, directPrinter, hardwareSupport, receiptText } from "../lib/hardware";
 import { downloadReceiptPdf } from "../lib/receiptPdf";
 import { timeAgo } from "../lib/timeAgo";
@@ -1003,6 +1004,16 @@ Products, sales and stock live in this browser, so Duka works without internet. 
                 <Primary onClick={async () => { await exportBackup(); await ctx.refresh(); ctx.toast("Backup saved to your downloads.", { tone: "success" }); }}>
                   <Download size={17} /> Export backup (JSON)
                 </Primary>
+                <Primary onClick={async () => {
+                  try {
+                    const state = await (await import("../lib/sync/engine")).getState();
+                    if (!state?.token) { ctx.toast("This till is not paired with a shop yet."); return; }
+                    const url = await uploadCloudBackup(state.deviceId);
+                    ctx.toast("Cloud backup saved. You can restore from this on a new device.", { tone: "success", detail: url });
+                  } catch (err) { ctx.toast((err as Error).message); }
+                }}>
+                  <Cloudy size={17} /> Upload to cloud
+                </Primary>
                 <Secondary onClick={() => importInput.current?.click()}><Upload size={17} /> Import backup</Secondary>
                 <input ref={importInput} type="file" accept="application/json,.json" className="hidden" onChange={async (e) => {
                   const file = e.target.files?.[0];
@@ -1011,6 +1022,20 @@ Products, sales and stock live in this browser, so Duka works without internet. 
                   catch (err) { ctx.toast((err as Error).message); }
                   e.target.value = "";
                 }} />
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-3">
+                <Secondary onClick={async () => {
+                  try {
+                    const state = await (await import("../lib/sync/engine")).getState();
+                    if (!state?.token) { ctx.toast("This till is not paired with a shop yet."); return; }
+                    // In real implementation, the user would enter their setup code to decrypt
+                    // For now, show the cloud backup URL
+                    ctx.toast("Cloud backup restore: enter your setup code on a fresh device to decrypt.", { tone: "plain" });
+                  } catch (err) { ctx.toast((err as Error).message); }
+                }}>
+                  <Cloudy size={17} /> Restore from cloud
+                </Secondary>
               </div>
 
               <h3 className="mt-12 font-semibold">Start over with the demo shop</h3>

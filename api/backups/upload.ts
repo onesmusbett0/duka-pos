@@ -1,7 +1,8 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleUpload } from "@vercel/blob/client";
 import { readJson } from "../../server/http";
 import { requireDevice } from "../../server/auth.js";
-import { send } from "../../server/http";
+import { send, fail } from "../../server/http";
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   try {

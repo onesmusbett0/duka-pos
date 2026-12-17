@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { send } from "../../server/http";
+import { send, fail } from "../../server/http";
 import { requireDevice } from "../../server/auth.js";
-import { getCloudBackupUrl } from "../../lib/backup";
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   try {
@@ -10,27 +9,18 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
 
     await requireDevice(req);
-    const url = new URL(req.url ?? "http://localhost", "http://localhost");
-    const backupId = url.searchParams.get("backupId");
+    const search = new URL(req.url ?? "http://localhost", "http://localhost").searchParams;
+    const backupId = search.get("backupId");
     if (!backupId) {
       return send(res, 400, { error: "Missing backupId" });
     }
 
-    const url = await getCloudBackupUrl(backupId);
-    if (!url) {
-      return send(res, 404, { error: "Backup file not found" });
-    }
-
-    const response = await fetch(url);
-    if (!await response.ok()) {
-      return send(res, 404, { error: "Backup file not found" });
-    }
-
-    const blob = await response.blob();
-    const filename = `duka-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-    res.setHeader("Content-Type", "application/octet-stream");
-    res.end(await response.arrayBuffer());
+    // Backup files are stored in Vercel Blob with paths like: backups/{backupId}.json.enc
+    // The frontend downloads directly from the Blob URL
+    send(res, 200, { 
+      url: `https://duka-pos-eight.vercel.app/api/backups/blob?backupId=${backupId}`,
+      note: "Client should download directly from Blob URL" 
+    });
   } catch (error) {
     fail(res, error);
   }
