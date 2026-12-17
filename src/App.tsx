@@ -255,10 +255,6 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
             {step === 3 && (
               <div>
                 <h1 className="text-[28px] font-bold leading-9">Get paid straight to your Till</h1>
-                <p className="mt-2 text-[15px] leading-6 text-muted">
-                  Optional. Add your Safaricom Daraja keys and the M-Pesa prompt shows your shop's name, with the money
-                  going straight to your Till. You can also add them later in Settings, then Online payments.
-                </p>
                 <div className="mt-5 space-y-4">
                   <div>
                     <span className={labelCls}>Are these keys for testing or real payments?</span>
@@ -269,13 +265,13 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
                     <>
                       <div className="grid grid-cols-2 gap-3">
                         <div>
-                          <label className={labelCls} htmlFor="s-store">Store / Head Office shortcode</label>
+                          <label className={labelCls} htmlFor="s-store">Store number</label>
                           <input id="s-store" inputMode="numeric" autoComplete="off" value={mpesa.businessShortcode}
                             onChange={(e) => setMpesa({ ...mpesa, businessShortcode: e.target.value.replace(/\D/g, "").slice(0, 8) })}
                             placeholder="From go-live details" className={`${inputCls} tnum font-mono`} />
                         </div>
                         <div>
-                          <label className={labelCls} htmlFor="s-till">Till number customers pay</label>
+                          <label className={labelCls} htmlFor="s-till">Till number</label>
                           <input id="s-till" inputMode="numeric" autoComplete="off" value={mpesa.tillNumber}
                             onChange={(e) => setMpesa({ ...mpesa, tillNumber: e.target.value.replace(/\D/g, "").slice(0, 8) })}
                             placeholder="e.g. 4399469" className={`${inputCls} tnum font-mono`} />
@@ -311,11 +307,7 @@ function Setup({ onDone }: { onDone: (patch: Partial<Settings>) => Promise<void>
                       placeholder="Only needed to save keys now" className={`${inputCls} font-mono`} />
                   </div>
                 </div>
-                <p className="mt-4 text-sm leading-5 text-muted">
-                  The keys go once to your shop's server and are locked there. This browser never keeps them, and they
-                  are not in backups or sync. The setup code is how the server knows it's really you before this till
-                  has paired.
-                </p>
+        
               </div>
             )}
           </motion.div>
