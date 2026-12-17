@@ -910,7 +910,7 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
             <div className="max-w-2xl">
               <h2 className="text-[20px] font-semibold">Scanner, camera and printer</h2>
 
-              <h3 className="mt-8 font-semibold">Test your scanner</h3>
+              <h3 className="mt-8 font-semibold">Test your scanner <span className="underline cursor-help" title="Test your scanner and printer please">?</span></h3>
               <div className={`mt-3 rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${scanTest ? "border-success/50 bg-surface" : "border-line-strong"}`}>
                 {scanTest ? (
                   <motion.div key={scanTest.code + scanTest.avgGapMs} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
@@ -942,9 +942,6 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                   Try an unknown barcode
                 </button>
               </div>
-              <p className="mt-5 max-w-[560px] text-[15px] leading-6 text-muted">
-                Pair it like a keyboard: Bluetooth scanners just connect, or set a USB scanner to keyboard (HID) mode. EAN-13, UPC-A, Code 128 and QR all work. <span className="underline cursor-help" title="Bluetooth scanners connect directly. For USB: set the device to HID (keyboard) mode in its own settings. EAN-13 / UPC-A / Code 128 / QR — all standard barcode types are supported.">?</span>
-              </p>
               <div className="mt-3">
                 <Row title="Beep when something scans" detail="A soft tick of confirmation. Easy to switch off.">
                   <Toggle checked={s.beep} onChange={(v) => ctx.saveSettings({ beep: v })} label="Scanner beep" />
@@ -966,14 +963,7 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                 })}><Camera size={17} /> Try it</Secondary>
               </Row>
 
-              <h3 className="mt-12 font-semibold">Printer</h3>
-              <p className="mt-1.5 max-w-[560px] text-[15px] leading-6 text-muted">
-                {s.printerName
-                  ? `${s.printerName} prints directly over ESC/POS.`
-                  : 'Receipts go through your browser&#39;s print dialog, which works everywhere.'}
-                {!support.usb && !support.serial && !support.bluetooth && 'Direct printing works in Chrome or Edge.'}
-                Pick the {s.paperWidth}mm roll. To save a file, choose "Save as PDF". <span className="underline cursor-help" title="Direct printing over ESC/POS works in Chrome or Edge when a USB, serial or Bluetooth printer is paired. Otherwise your browser's print dialog handles it. Windows' &quot;Microsoft Print to PDF&quot; only knows Letter and A4, so the receipt lands small on a full sheet.">?</span>
-              </p>
+              <h3 className="mt-12 font-semibold">Printer <span className="underline cursor-help" title="Test your scanner and printer please">?</span></h3>
               <div className="mt-5 flex flex-wrap gap-3">
                 {support.usb && <Secondary onClick={() => connect("usb")}><Usb size={17} /> Connect USB printer</Secondary>}
                 {support.serial && <Secondary onClick={() => connect("serial")}><Printer size={17} /> Connect serial</Secondary>}
