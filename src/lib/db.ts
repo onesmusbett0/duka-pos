@@ -33,7 +33,7 @@ export interface Product {
   clientAt?: number;
 }
 
-export type PaymentMethod = "Cash" | "M-Pesa" | "Card" | "Split";
+export type PaymentMethod = "Cash" | "M-Pesa" | "Split";
 
 export interface Sale {
   id: string;

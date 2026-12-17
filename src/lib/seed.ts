@@ -143,7 +143,9 @@ export async function seedDemoData(keepSettings?: Settings) {
       });
       const totals = cartTotals(lines, 0, true);
       const roll = rand();
-      const payment = roll < 0.52 ? "M-Pesa" : roll < 0.92 ? "Cash" : "Card";
+      const payment = roll < 0.55 ? "M-Pesa" : roll < 0.9 ? "Cash" : "Split";
+      // A split reports both halves, so the Reports breakdown adds up honestly.
+      const cashPart = payment === "Split" ? Math.round(totals.total * 0.4) : undefined;
       sales.push({
         id: saleId,
         receiptNo: `MM-${String(counter++).padStart(4, "0")}`,
@@ -153,6 +155,8 @@ export async function seedDemoData(keepSettings?: Settings) {
         vatIncluded: totals.vatIncluded,
         total: totals.total,
         payment,
+        cashPart,
+        mpesaPart: cashPart === undefined ? undefined : totals.total - cashPart,
         mpesaCode: payment === "M-Pesa" ? `QK${Math.floor(10000000 + rand() * 89999999)}` : undefined,
       });
     }

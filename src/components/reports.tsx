@@ -142,7 +142,6 @@ export function Reports({ ctx }: { ctx: AppCtx }) {
   const payments = [
     { name: "M-Pesa", value: period.reduce((a, s) => a + (s.payment === "M-Pesa" ? s.total : s.mpesaPart ?? 0), 0), colour: "var(--success)" },
     { name: "Cash", value: period.reduce((a, s) => a + (s.payment === "Cash" ? s.total : s.cashPart ?? 0), 0), colour: "var(--accent)" },
-    { name: "Card", value: period.reduce((a, s) => a + (s.payment === "Card" ? s.total : 0), 0), colour: "var(--ink)" },
   ];
   const items = period.flatMap((s) => s.items);
   const stockCost = items.reduce((a, i) => a + i.cost * i.qty, 0);
@@ -326,7 +325,7 @@ export function Reports({ ctx }: { ctx: AppCtx }) {
               <p className="mt-1.5 text-muted">Count the cash in the drawer. Duka will do the comparing - no judgement either way.</p>
               <dl className="mt-7 space-y-2.5 rounded-xl bg-surface p-5 text-[15px]">
                 <div className="flex justify-between"><dt className="text-muted">Cash sales today</dt><dd className="money">{kes(expectedCash)}</dd></div>
-                <div className="flex justify-between"><dt className="text-muted">M-Pesa and card</dt><dd className="tnum">{kes(ctx.sales.filter((s) => s.createdAt >= dayStart(0).getTime()).reduce((a, s) => a + s.total, 0) - expectedCash)}</dd></div>
+                <div className="flex justify-between"><dt className="text-muted">Paid by M-Pesa</dt><dd className="tnum">{kes(ctx.sales.filter((s) => s.createdAt >= dayStart(0).getTime()).reduce((a, s) => a + s.total, 0) - expectedCash)}</dd></div>
                 <div className="flex justify-between border-t border-line pt-2.5"><dt className="font-semibold">The drawer should hold</dt><dd className="money text-[18px]">{kes(expectedCash)}</dd></div>
               </dl>
               <div className="mt-6">

@@ -97,6 +97,10 @@ export function receiptText(sale: SaleWithItems, shop: Settings): string {
     ...(sale.vatIncluded ? [line("VAT included (16%)", kes(sale.vatIncluded))] : []),
     line("TOTAL", kes(sale.total)),
     line(`Paid by ${sale.payment}`, ""),
+    // A split shows both halves, so the receipt adds up in the customer's hand.
+    ...(sale.payment === "Split" && sale.cashPart !== undefined
+      ? [line("  Cash", kes(sale.cashPart)), line("  M-Pesa", kes(sale.mpesaPart ?? 0))]
+      : []),
     ...(sale.mpesaCode ? [`M-Pesa code ${sale.mpesaCode}`] : []),
     ...(sale.received ? [line("Cash received", kes(sale.received)), line("Change", kes(sale.change ?? 0))] : []),
     "-".repeat(width),

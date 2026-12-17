@@ -116,7 +116,8 @@ the amount it already has to `POST /api/payments/mpesa`; the shop's server -
 the only place `PAYSTACK_SECRET_KEY` exists - asks Paystack to charge with
 `mobile_money: { provider: "mpesa" }`, and the customer gets the ordinary prompt
 on their own phone. Nothing is redirected, no popup opens, and the browser never
-sees the key.
+sees the key. The sheet opens on M-Pesa, since that is how most of a Kenyan
+shop is paid.
 
 A mobile money payment finishes on the customer's phone rather than in the
 request that starts it, so the first answer only means the prompt was sent. The
@@ -134,6 +135,12 @@ The amount is checked, not assumed: if Paystack recorded a different figure from
 the sale total, the till refuses to finish and says so. Every attempt gets a fresh
 reference, so "Send it again" is a new charge rather than a duplicate.
 
+**A split gets its own request.** The cashier enters the cash part and the
+customer's number, and only the remainder is charged by STK. The amount is
+frozen when the request goes out, so nothing typed afterwards can change what
+the phone approved, and the sale and its receipt record both halves with the
+M-Pesa code.
+
 With no key set the till does not pretend. The M-Pesa tile says online M-Pesa is
 not set up and keeps the manual "customer paid the Till" button, which is how it
 worked before. The sample shop, which is only being looked at, keeps its pretend
@@ -144,9 +151,10 @@ account rather than straight to M-Pesa.
 
 To connect it, add `PAYSTACK_SECRET_KEY` (an `sk_test_...` key first) to the
 Vercel project's environment and redeploy. Test mode approves `+254 710 000 000`
-without asking for a PIN. Card is still the physical reader: charging a card
-directly through Paystack needs the card's own details and PCI compliance, so
-Paystack Checkout would be the route if that is wanted later.
+without asking for a PIN. Paying by card was removed rather than half-done: the
+tile only asked the cashier to confirm a card reader by hand, which is a button
+pretending to be an integration. Paystack Checkout would be the route if card
+payments are wanted later.
 
 ## Hardware
 

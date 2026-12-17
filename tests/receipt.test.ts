@@ -57,3 +57,29 @@ describe("receipt columns", () => {
     expect(receiptText(sale, settingsWith(80))).not.toContain("M-Pesa code");
   });
 });
+
+describe("a split sale on paper", () => {
+  const split: SaleWithItems = {
+    ...sale,
+    payment: "Split",
+    received: undefined,
+    change: undefined,
+    cashPart: 6000,
+    mpesaPart: 9580,
+    mpesaCode: "QK12345678",
+  };
+
+  it("shows both halves, adding up to the total", () => {
+    const text = receiptText(split, settingsWith(80));
+    expect(text).toContain("Paid by Split");
+    expect(text).toContain("KES 6,000");
+    expect(text).toContain("KES 9,580");
+    expect(text).toContain("M-Pesa code QK12345678");
+    expect(text.split("\n").every((l) => l.length <= 42)).toBe(true);
+  });
+
+  it("keeps the same lines inside a 58mm roll", () => {
+    const lines = receiptText(split, settingsWith(58)).split("\n");
+    expect(lines.every((l) => l.length <= 32)).toBe(true);
+  });
+});

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  Banknote, Camera, Check, ChevronDown, CreditCard, Download, Flashlight, ImagePlus,
-  MessageCircle, Printer, RefreshCw, ScanLine, Smartphone, X,
+  Banknote, Camera, Check, ChevronDown, Download, Flashlight, ImagePlus,
+  MessageCircle, Printer, RefreshCw, ScanLine, Smartphone, Split, X,
 } from "lucide-react";
 import { backdropMotion, dialogMotion, drawerMotion, EASE } from "../lib/motion";
 import { cartTotals, kes, marginPercent } from "../lib/money";
@@ -47,7 +47,7 @@ export function Modal({ children, onClose, wide = false, label }: { children: Re
 export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => void }) {
   const cart = useCart();
   const [snapshot] = useState(() => ({ lines: cart.lines, discount: cart.discount }));
-  const [method, setMethod] = useState<"Cash" | "M-Pesa" | "Card" | "Split">("M-Pesa");
+  const [method, setMethod] = useState<"Cash" | "M-Pesa" | "Split">("M-Pesa");
   const [received, setReceived] = useState("");
   const [phone, setPhone] = useState("");
   const [cashPart, setCashPart] = useState("");
@@ -75,6 +75,15 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   const cleanPhone = normalizePhone(phone) ?? undefined;
   const canSend = payments === "live" || payments === "demo";
   const provider = payments === "live" ? paystackMpesa : mockMpesa;
+
+  // A split charges only what the cash leaves behind. The amount is frozen at
+  // the moment the request goes out, so nothing typed afterwards can change
+  // what the customer actually approved.
+  const cashGiven = Math.max(0, Number(cashPart) || 0);
+  const splitRemainder = Math.max(0, totals.total - cashGiven);
+  const mpesaAmount = method === "Split" ? splitRemainder : totals.total;
+  const splitValid = method !== "Split" || (cashGiven > 0 && splitRemainder > 0);
+  const charged = useRef({ amount: 0, cash: 0 });
 
   // Once the sheet closes, stop waiting: no poll should outlive the sale.
   useEffect(() => () => { signal.current.cancel = true; }, []);
@@ -122,21 +131,41 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   }
 
   /** A payment that claims to have succeeded must have taken the right money. */
-  function amountNote(paid: number | undefined): string | null {
-    if (paid === undefined || Math.abs(paid - totals.total) <= 0.01) return null;
-    return `Paystack recorded ${kes(paid)} for this payment, but the sale is ${kes(totals.total)}. Check the Paystack dashboard before finishing this one by hand.`;
+  function amountNote(paid: number | undefined, expected: number): string | null {
+    if (paid === undefined || Math.abs(paid - expected) <= 0.01) return null;
+    return `Paystack recorded ${kes(paid)} for this payment, but ${kes(expected)} was asked for. Check the Paystack dashboard before finishing this one by hand.`;
+  }
+
+  /** Records the sale once the money is in, whether it was split or not. */
+  async function finishMpesa(extra: { mpesaCode?: string; mpesaRef?: string }) {
+    const withPhone = { ...extra, phone: cleanPhone };
+    if (method === "Split") {
+      await finish("Split", { ...withPhone, cashPart: charged.current.cash, mpesaPart: charged.current.amount });
+    } else {
+      await finish("M-Pesa", withPhone);
+    }
+  }
+
+  /** Records it without a request, for a Till transfer or a split paid by hand. */
+  function confirmByHand() {
+    if (method === "Split") {
+      finish("Split", { cashPart: cashGiven, mpesaPart: splitRemainder, ...(cleanPhone ? { phone: cleanPhone } : {}) });
+    } else {
+      finish("M-Pesa", cleanPhone ? { phone: cleanPhone } : {});
+    }
   }
 
   async function sendMpesa() {
-    if (!canSend) return;
+    if (!canSend || !splitValid || mpesaAmount <= 0) return;
+    charged.current = { amount: mpesaAmount, cash: method === "Split" ? cashGiven : 0 };
     setNote(""); setReference(null); setMpesa("waiting");
     signal.current = {};
     try {
-      const result = await provider.requestPayment(phone, totals.total, signal.current);
+      const result = await provider.requestPayment(phone, charged.current.amount, signal.current);
       if (result.outcome === "paid") {
-        const mismatch = amountNote(result.amount);
+        const mismatch = amountNote(result.amount, charged.current.amount);
         if (mismatch) { setNote(mismatch); setReference(result.reference ?? null); setMpesa("failed"); return; }
-        await finish("M-Pesa", { mpesaCode: result.code, phone: cleanPhone, mpesaRef: result.reference });
+        await finishMpesa({ mpesaCode: result.code, mpesaRef: result.reference });
         return;
       }
       if (result.outcome === "cancelled") { setMpesa("idle"); return; }
@@ -157,9 +186,9 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
     try {
       const result = await checkMpesaPayment(reference);
       if (result.state === "paid") {
-        const mismatch = amountNote(result.amount);
+        const mismatch = amountNote(result.amount, charged.current.amount);
         if (mismatch) { setNote(mismatch); setMpesa("failed"); return; }
-        await finish("M-Pesa", { mpesaCode: result.code, phone: cleanPhone, mpesaRef: reference });
+        await finishMpesa({ mpesaCode: result.code, mpesaRef: reference });
         return;
       }
       setNote(result.message);
@@ -224,8 +253,8 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
 
   const tiles = [
     { id: "Cash" as const, icon: Banknote, name: "Cash", detail: "Work out the change" },
-    { id: "M-Pesa" as const, icon: Smartphone, name: "M-Pesa", detail: `Till ${ctx.settings.till}` },
-    { id: "Card" as const, icon: CreditCard, name: "Card", detail: "Tap or insert" },
+    { id: "M-Pesa" as const, icon: Smartphone, name: "M-Pesa", detail: ctx.settings.till ? `Till ${ctx.settings.till}` : "Straight to their phone" },
+    { id: "Split" as const, icon: Split, name: "Split", detail: "Cash and M-Pesa" },
   ];
 
   return (
@@ -248,8 +277,9 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
         <div className="mt-7 grid grid-cols-3 gap-3" role="radiogroup" aria-label="How are they paying?">
           {tiles.map((t) => (
             <button key={t.id} role="radio" aria-checked={method === t.id}
-              onClick={() => { setMethod(t.id); setMpesa("idle"); }}
-              className={`rounded-xl border p-4 text-left transition-colors ${method === t.id ? "border-accent bg-accent-soft" : "border-line hover:border-line-strong hover:bg-surface"}`}>
+              onClick={() => { setMethod(t.id); setMpesa("idle"); setNote(""); setReference(null); }}
+              disabled={mpesa === "waiting"}
+              className={`rounded-xl border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${method === t.id ? "border-accent bg-accent-soft" : "border-line hover:border-line-strong hover:bg-surface"}`}>
               <t.icon size={24} strokeWidth={1.7} className={method === t.id ? "text-accent" : "text-muted"} />
               <span className="mt-3 block font-semibold">{t.name}</span>
               <span className="mt-0.5 block text-[13px] leading-[18px] text-muted">{t.detail}</span>
@@ -259,7 +289,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
 
         <div className="mt-7 min-h-[188px]">
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={method + (method === "M-Pesa" ? mpesa : "")}
+            <motion.div key={method + ((method === "M-Pesa" || method === "Split") ? mpesa : "")}
               initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18, ease: EASE }}>
 
@@ -295,19 +325,34 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                 </div>
               )}
 
-              {method === "M-Pesa" && mpesa === "idle" && (
+              {(method === "M-Pesa" || method === "Split") && mpesa === "idle" && (
                 <div>
+                  {method === "Split" && (
+                    <div className="mb-5 grid grid-cols-2 gap-4">
+                      <div>
+                        <label className={labelCls} htmlFor="split-cash">Cash part</label>
+                        <input id="split-cash" inputMode="numeric" autoFocus value={cashPart}
+                          onChange={(e) => setCashPart(e.target.value.replace(/[^\d]/g, ""))}
+                          placeholder="0" className={`${inputCls} tnum h-14 text-[20px] font-semibold`} />
+                      </div>
+                      <div>
+                        <span className={labelCls}>M-Pesa covers the rest</span>
+                        <p className="flex h-14 items-center rounded-xl bg-surface px-4 text-[20px] font-semibold"><AnimatedMoney value={splitRemainder} /></p>
+                      </div>
+                    </div>
+                  )}
+
                   {canSend ? (
                     <>
                       <label className={labelCls} htmlFor="mpesa-phone">Customer's phone number</label>
-                      <input id="mpesa-phone" inputMode="tel" autoFocus value={phone} onChange={(e) => setPhone(e.target.value)}
+                      <input id="mpesa-phone" inputMode="tel" autoFocus={method === "M-Pesa"} value={phone} onChange={(e) => setPhone(e.target.value)}
                         placeholder="07XX XXX XXX"
                         className={`${inputCls} tnum h-14 text-[20px] font-semibold tracking-wide`} />
                       <p className={hintCls}>
                         {!phoneOk
                           ? "That doesn't look like a Kenyan number yet. 07... or 01..., ten digits."
                           : payments === "live"
-                            ? `A request goes to ${formatPhone(phone)}. They just enter their M-Pesa PIN.`
+                            ? `A request for ${kes(mpesaAmount)} goes to ${formatPhone(phone)}. They enter their M-Pesa PIN.`
                             : "Demo shop: the request is pretend and no money moves."}
                       </p>
                     </>
@@ -322,17 +367,29 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                             : "Checking how this shop takes M-Pesa..."}
                     </div>
                   )}
-                  <Primary className="mt-5 h-14 w-full text-[17px]" disabled={!canSend || !phoneOk} onClick={sendMpesa}>
-                    {payments === "demo" ? "Send a pretend request" : "Send M-Pesa request"}
+
+                  {method === "Split" && cashGiven <= 0 && (
+                    <p className={hintCls}>Enter the cash part first. M-Pesa covers the rest.</p>
+                  )}
+                  {method === "Split" && cashGiven > 0 && splitRemainder <= 0 && (
+                    <p className={`${hintCls} text-warning`}>The cash part already covers the sale, so there is nothing left for M-Pesa. Take it as Cash instead.</p>
+                  )}
+
+                  <Primary className="mt-5 h-14 w-full text-[17px]" disabled={!canSend || !phoneOk || !splitValid} onClick={sendMpesa}>
+                    {payments === "demo"
+                      ? "Send a pretend request"
+                      : method === "Split" ? `Take ${kes(splitRemainder)} by M-Pesa` : "Send M-Pesa request"}
                   </Primary>
                   <button className="mx-auto mt-4 block text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
-                    onClick={() => finish("M-Pesa", cleanPhone ? { phone: cleanPhone } : {})}>
-                    {ctx.settings.till ? `Customer paid Till ${ctx.settings.till} - confirm by hand` : "Customer paid another way - confirm by hand"}
+                    disabled={!splitValid} onClick={confirmByHand}>
+                    {method === "Split"
+                      ? "Record the split by hand instead"
+                      : ctx.settings.till ? `Customer paid Till ${ctx.settings.till} - confirm by hand` : "Customer paid another way - confirm by hand"}
                   </button>
                 </div>
               )}
 
-              {method === "M-Pesa" && mpesa === "waiting" && (
+              {(method === "M-Pesa" || method === "Split") && mpesa === "waiting" && (
                 <div className="py-2 text-center">
                   <motion.span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-surface"
                     animate={{ scale: [1, 1.06, 1] }} transition={{ repeat: Infinity, duration: 1.4, ease: "easeInOut" }}>
@@ -341,7 +398,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                   <p className="mt-5 text-[18px] font-semibold">Waiting for {formatPhone(phone)}...</p>
                   <p className="mx-auto mt-1.5 max-w-[360px] text-muted">
                     {payments === "live"
-                      ? "The request is on their phone. They enter their M-Pesa PIN to approve it, and this till checks every few seconds."
+                      ? `The request for ${kes(charged.current.amount)} is on their phone. They enter their M-Pesa PIN to approve it, and this till checks every few seconds.`
                       : "The pretend request is on its way. This demo settles in a moment."}
                   </p>
                   {payments === "live" ? (
@@ -361,7 +418,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                 </div>
               )}
 
-              {method === "M-Pesa" && (mpesa === "failed" || mpesa === "timeout") && (
+              {(method === "M-Pesa" || method === "Split") && (mpesa === "failed" || mpesa === "timeout") && (
                 <div className="py-2">
                   <p className="text-[18px] font-semibold">{mpesa === "failed" ? "That request didn't go through." : "We didn't hear back in time."}</p>
                   <p className="mt-1.5 max-w-[440px] text-muted">
@@ -370,7 +427,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                       : "Check whether they got an M-Pesa message before sending another request.")}
                   </p>
                   <div className="mt-6 flex gap-3">
-                    <Primary className="h-14 flex-1" onClick={sendMpesa} disabled={!canSend || busy}>Send it again</Primary>
+                    <Primary className="h-14 flex-1" onClick={sendMpesa} disabled={!canSend || busy || !splitValid}>Send it again</Primary>
                     {reference && (
                       <Secondary className="h-14 flex-1" onClick={checkAgain} disabled={checking}>
                         {checking ? "Checking..." : "Check again"}
@@ -378,54 +435,14 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                     )}
                   </div>
                   <button className="mx-auto mt-4 block text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
-                    onClick={() => finish("M-Pesa", cleanPhone ? { phone: cleanPhone } : {})}>
+                    disabled={!splitValid} onClick={confirmByHand}>
                     They paid another way - confirm by hand
                   </button>
-                </div>
-              )}
-
-              {method === "Card" && (
-                <div className="py-2 text-center">
-                  <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-surface"><CreditCard size={28} className="text-accent" /></span>
-                  <p className="mt-5 text-[18px] font-semibold">Ask them to tap or insert their card</p>
-                  <p className="mt-1.5 text-muted">{kes(totals.total)} on your card reader.</p>
-                  <Primary className="mt-7 h-14 w-full text-[17px]" disabled={busy} onClick={() => finish("Card")}>Card paid</Primary>
-                </div>
-              )}
-
-              {method === "Split" && (
-                <div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className={labelCls} htmlFor="split-cash">Cash part</label>
-                      <input id="split-cash" inputMode="numeric" autoFocus value={cashPart}
-                        onChange={(e) => setCashPart(e.target.value.replace(/[^\d]/g, ""))} className={`${inputCls} tnum h-14 text-[20px] font-semibold`} />
-                    </div>
-                    <div>
-                      <span className={labelCls}>M-Pesa covers the rest</span>
-                      <p className="flex h-14 items-center rounded-xl bg-surface px-4 text-[20px] font-semibold"><AnimatedMoney value={Math.max(0, totals.total - (Number(cashPart) || 0))} /></p>
-                    </div>
-                  </div>
-                  <Primary className="mt-6 h-14 w-full text-[17px]"
-                    disabled={busy || !Number(cashPart) || Number(cashPart) >= totals.total}
-                    onClick={() => finish("Split", { cashPart: Number(cashPart), mpesaPart: totals.total - Number(cashPart), ...(cleanPhone ? { phone: cleanPhone } : {}) })}>
-                    Finish split payment
-                  </Primary>
                 </div>
               )}
             </motion.div>
           </AnimatePresence>
         </div>
-
-        {method !== "Split" && mpesa !== "waiting" ? (
-          <button onClick={() => setMethod("Split")} className="mt-2 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline">
-            Paying two ways? Split the payment
-          </button>
-        ) : method === "Split" ? (
-          <button onClick={() => setMethod("Cash")} className="mt-2 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline">
-            Back to one payment
-          </button>
-        ) : null}
       </div>
     </Modal>
   );
