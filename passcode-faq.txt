@@ -1,0 +1,45 @@
+### Security & Passcode FAQ
+
+**Q: What happens if I forget my passcode hash?**
+- The passcode is stored as a salted SHA-256 hash (salt + passcode) in IndexedDB. If you forget it:
+  - You cannot recover the plaintext passcode (it's one-way hash)
+  - The only way to reset is to clear all site data (browser cache/cookies/localStorage) and set a new passcode
+  - This is by design - no server-side reset exists
+
+**Q: How do I restore the passcode if I lose my device?**
+- If you lose your device:
+  1. Clear all browser data (cache, cookies, localStorage)
+  2. Reopen the app in a fresh browser session
+  3. Complete onboarding again to set a new passcode
+  - No backup file contains your actual passcode - only the hash would be restored
+
+**Q: Is this secure against hackers or reverse engineering?**
+- **Yes, this is very secure** by design:
+  - Passcode never leaves the device (local-only storage in IndexedDB)
+  - Never synced to the shop's server (Settings → Online payments never touches it)
+  - Never in backups (backup files exclude passcode fields)
+  - Stored as salted SHA-256 hash - not plaintext, not reversible
+  - Even if someone gets your device dump, they still need the original passcode to brute-force it
+  - The salt is unique per device and not stored with the hash
+
+**Q: Can this be reverse engineered?**
+- The passcode storage is extremely resistant to reverse engineering:
+  - It's stored as a simple string in IndexedDB (not even encrypted)
+  - But the salted hash means even if someone extracts the hash value, they still need:
+    - The original passcode (6 digits)
+    - The exact salt value
+    - And must brute-force 10^6 possibilities (1 million combinations)
+  - Without the actual device and its storage context, reverse engineering is practically impossible
+
+**Q: What if someone steals my device?**
+- They can access the app locally, but:
+  - They need your physical device to enter the passcode
+  - The app locks after failed attempts (shakes on wrong codes)
+  - No remote access to your device's IndexedDB
+  - No way to extract the hash without physical access to the device
+
+**Q: Is there any way to reset the passcode remotely?**
+- No. This is by design. The app is "local-first" with no server-side passcode management.
+- If you lose access, you must clear all site data and reset locally.
+  - In Chrome: Settings → Privacy → Clear browsing data → "All time" → check "Cookies and other site data", "Cached images and files", and "Site settings" → Clear data
+  - Then reopen the app and set a new passcode

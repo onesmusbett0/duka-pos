@@ -943,7 +943,7 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
                 </button>
               </div>
               <p className="mt-5 max-w-[560px] text-[15px] leading-6 text-muted">
-                Pair it like a keyboard: Bluetooth scanners just connect, or set a USB scanner to keyboard (HID) mode. EAN-13, UPC-A, Code 128 and QR all work.
+                Pair it like a keyboard: Bluetooth scanners just connect, or set a USB scanner to keyboard (HID) mode. EAN-13, UPC-A, Code 128 and QR all work. <span className="underline cursor-help" title="Bluetooth scanners connect directly. For USB: set the device to HID (keyboard) mode in its own settings. EAN-13 / UPC-A / Code 128 / QR — all standard barcode types are supported.">?</span>
               </p>
               <div className="mt-3">
                 <Row title="Beep when something scans" detail="A soft tick of confirmation. Easy to switch off.">
@@ -970,9 +970,9 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
               <p className="mt-1.5 max-w-[560px] text-[15px] leading-6 text-muted">
                 {s.printerName
                   ? `${s.printerName} prints directly over ESC/POS.`
-                  : "Receipts go through your browser's print dialog, which works everywhere."}{" "}
-                {!support.usb && !support.serial && !support.bluetooth && "Direct printing works in Chrome or Edge."}{" "}
-                Pick the {s.paperWidth}mm roll. To save a file, choose "Save as PDF" - Windows' "Microsoft Print to PDF" only knows Letter and A4.
+                  : 'Receipts go through your browser&#39;s print dialog, which works everywhere.'}
+                {!support.usb && !support.serial && !support.bluetooth && 'Direct printing works in Chrome or Edge.'}
+                Pick the {s.paperWidth}mm roll. To save a file, choose "Save as PDF". <span className="underline cursor-help" title="Direct printing over ESC/POS works in Chrome or Edge when a USB, serial or Bluetooth printer is paired. Otherwise your browser's print dialog handles it. Windows' &quot;Microsoft Print to PDF&quot; only knows Letter and A4, so the receipt lands small on a full sheet.">?</span>
               </p>
               <div className="mt-5 flex flex-wrap gap-3">
                 {support.usb && <Secondary onClick={() => connect("usb")}><Usb size={17} /> Connect USB printer</Secondary>}
