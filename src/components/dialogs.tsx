@@ -8,7 +8,10 @@ import { backdropMotion, dialogMotion, drawerMotion, EASE } from "../lib/motion"
 import { cartTotals, kes, marginPercent } from "../lib/money";
 import { uid, type Category, type PaymentMethod, type Product, type SaleWithItems } from "../lib/db";
 import { salesRepo, productsRepo } from "../lib/repositories";
-import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, whatsAppLink, type MpesaOutcome } from "../lib/hardware";
+import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, whatsAppLink, type MpesaSignal } from "../lib/hardware";
+import { checkMpesaPayment, isDemoTill, paystackMpesa, shopPayments } from "../lib/payments";
+import { formatPhone, isKenyanPhone, normalizePhone } from "../../shared/phone";
+import { isPaired } from "../lib/sync/engine";
 import { downloadReceiptPdf } from "../lib/receiptPdf";
 import { formatReceiptNo, nextReceiptValue } from "../lib/receipts";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
@@ -46,12 +49,17 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   const [snapshot] = useState(() => ({ lines: cart.lines, discount: cart.discount }));
   const [method, setMethod] = useState<"Cash" | "M-Pesa" | "Card" | "Split">("M-Pesa");
   const [received, setReceived] = useState("");
-  const [phone, setPhone] = useState("0712 345 678");
+  const [phone, setPhone] = useState("");
   const [cashPart, setCashPart] = useState("");
   const [mpesa, setMpesa] = useState<"idle" | "waiting" | "failed" | "timeout">("idle");
+  const [note, setNote] = useState("");
+  const [reference, setReference] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  // How this shop can take M-Pesa: real Paystack, the demo, or nothing at all.
+  const [payments, setPayments] = useState<"checking" | "live" | "demo" | "off" | "offline" | "unpaired">("checking");
   const [sale, setSale] = useState<SaleWithItems | null>(null);
   const [busy, setBusy] = useState(false);
-  const signal = useRef<{ force?: MpesaOutcome }>({});
+  const signal = useRef<MpesaSignal>({});
 
   const lines = useMemo(
     () => snapshot.lines.flatMap((l) => {
@@ -63,7 +71,29 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   const totals = cartTotals(lines.map((l) => ({ price: l.product.price, qty: l.qty, vat: l.product.vat })), snapshot.discount, ctx.settings.vatEnabled);
   const receivedNum = Number(received) || 0;
   const change = Math.max(0, receivedNum - totals.total);
-  const phoneOk = /^0[17]\d{8}$/.test(phone.replace(/\s/g, ""));
+  const phoneOk = isKenyanPhone(phone);
+  const cleanPhone = normalizePhone(phone) ?? undefined;
+  const canSend = payments === "live" || payments === "demo";
+  const provider = payments === "live" ? paystackMpesa : mockMpesa;
+
+  // Once the sheet closes, stop waiting: no poll should outlive the sale.
+  useEffect(() => () => { signal.current.cancel = true; }, []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const [shop, paired] = await Promise.all([shopPayments(), isPaired()]);
+      if (!alive) return;
+      if (!shop.configured) {
+        // The demo sample has a number ready to go; a real shop must type the
+        // customer's own, because a prefilled one could belong to a stranger.
+        if (isDemoTill()) { setPayments("demo"); setPhone((current) => current || "0712 345 678"); }
+        else setPayments(shop.reachable ? "off" : "offline");
+      } else if (!paired) setPayments("unpaired");
+      else setPayments("live");
+    })();
+    return () => { alive = false; };
+  }, []);
 
   async function finish(payment: PaymentMethod, extra: Partial<SaleWithItems> = {}) {
     if (busy) return;
@@ -91,12 +121,52 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
     if (ctx.settings.autoPrint) setTimeout(() => directPrinter.print(created, ctx.settings), 500);
   }
 
+  /** A payment that claims to have succeeded must have taken the right money. */
+  function amountNote(paid: number | undefined): string | null {
+    if (paid === undefined || Math.abs(paid - totals.total) <= 0.01) return null;
+    return `Paystack recorded ${kes(paid)} for this payment, but the sale is ${kes(totals.total)}. Check the Paystack dashboard before finishing this one by hand.`;
+  }
+
   async function sendMpesa() {
-    setMpesa("waiting");
+    if (!canSend) return;
+    setNote(""); setReference(null); setMpesa("waiting");
     signal.current = {};
-    const result = await mockMpesa.requestPayment(phone, totals.total, signal.current);
-    if (result.outcome === "paid") finish("M-Pesa", { mpesaCode: result.code, phone });
-    else setMpesa(result.outcome === "timeout" ? "timeout" : "failed");
+    try {
+      const result = await provider.requestPayment(phone, totals.total, signal.current);
+      if (result.outcome === "paid") {
+        const mismatch = amountNote(result.amount);
+        if (mismatch) { setNote(mismatch); setReference(result.reference ?? null); setMpesa("failed"); return; }
+        await finish("M-Pesa", { mpesaCode: result.code, phone: cleanPhone, mpesaRef: result.reference });
+        return;
+      }
+      if (result.outcome === "cancelled") { setMpesa("idle"); return; }
+      setNote(result.message ?? "");
+      setReference(result.reference ?? null);
+      setMpesa(result.outcome === "timeout" ? "timeout" : "failed");
+    } catch (error) {
+      // Refused, offline, or not paired: repeat what the till was told.
+      setNote((error as Error).message);
+      setMpesa("failed");
+    }
+  }
+
+  /** After a timeout, ask once more: the customer may have approved it late. */
+  async function checkAgain() {
+    if (!reference || checking) return;
+    setChecking(true);
+    try {
+      const result = await checkMpesaPayment(reference);
+      if (result.state === "paid") {
+        const mismatch = amountNote(result.amount);
+        if (mismatch) { setNote(mismatch); setMpesa("failed"); return; }
+        await finish("M-Pesa", { mpesaCode: result.code, phone: cleanPhone, mpesaRef: reference });
+        return;
+      }
+      setNote(result.message);
+      setMpesa(result.state === "failed" ? "failed" : "timeout");
+    } catch (error) {
+      setNote((error as Error).message);
+    } finally { setChecking(false); }
   }
 
   if (sale) {
@@ -227,16 +297,37 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
 
               {method === "M-Pesa" && mpesa === "idle" && (
                 <div>
-                  <label className={labelCls} htmlFor="mpesa-phone">Customer's phone number</label>
-                  <input id="mpesa-phone" inputMode="tel" autoFocus value={phone} onChange={(e) => setPhone(e.target.value)}
-                    className={`${inputCls} tnum h-14 text-[20px] font-semibold tracking-wide`} />
-                  <p className={hintCls}>{phoneOk ? "We'll send a request to this phone. They just enter their PIN." : "That doesn't look like a Kenyan number yet."}</p>
-                  <Primary className="mt-5 h-14 w-full text-[17px]" disabled={!phoneOk} onClick={sendMpesa}>
-                    Send M-Pesa request
+                  {canSend ? (
+                    <>
+                      <label className={labelCls} htmlFor="mpesa-phone">Customer's phone number</label>
+                      <input id="mpesa-phone" inputMode="tel" autoFocus value={phone} onChange={(e) => setPhone(e.target.value)}
+                        placeholder="07XX XXX XXX"
+                        className={`${inputCls} tnum h-14 text-[20px] font-semibold tracking-wide`} />
+                      <p className={hintCls}>
+                        {!phoneOk
+                          ? "That doesn't look like a Kenyan number yet. 07... or 01..., ten digits."
+                          : payments === "live"
+                            ? `A request goes to ${formatPhone(phone)}. They just enter their M-Pesa PIN.`
+                            : "Demo shop: the request is pretend and no money moves."}
+                      </p>
+                    </>
+                  ) : (
+                    <div className="rounded-xl bg-surface p-4 text-[14px] leading-6 text-muted">
+                      {payments === "unpaired"
+                        ? "Pair this till with the shop (Settings, then Two tills) and the request can go out by itself. Until then, ask the customer to pay the Till and confirm it below."
+                        : payments === "offline"
+                          ? "The shop's server could not be reached, so no request can be sent right now. Ask the customer to pay the Till and confirm below, or try again when the internet is back."
+                          : payments === "off"
+                            ? "Online M-Pesa is not switched on for this shop's server, so no request can be sent. Ask the customer to pay the Till and confirm it below."
+                            : "Checking how this shop takes M-Pesa..."}
+                    </div>
+                  )}
+                  <Primary className="mt-5 h-14 w-full text-[17px]" disabled={!canSend || !phoneOk} onClick={sendMpesa}>
+                    {payments === "demo" ? "Send a pretend request" : "Send M-Pesa request"}
                   </Primary>
                   <button className="mx-auto mt-4 block text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
-                    onClick={() => finish("M-Pesa", { phone })}>
-                    Customer paid to Till {ctx.settings.till} - confirm manually
+                    onClick={() => finish("M-Pesa", cleanPhone ? { phone: cleanPhone } : {})}>
+                    {ctx.settings.till ? `Customer paid Till ${ctx.settings.till} - confirm by hand` : "Customer paid another way - confirm by hand"}
                   </button>
                 </div>
               )}
@@ -247,27 +338,49 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                     animate={{ scale: [1, 1.06, 1] }} transition={{ repeat: Infinity, duration: 1.4, ease: "easeInOut" }}>
                     <Smartphone size={28} className="text-accent" />
                   </motion.span>
-                  <p className="mt-5 text-[18px] font-semibold">Waiting for {phone}…</p>
-                  <p className="mx-auto mt-1.5 max-w-[340px] text-muted">The request is on their phone. This usually takes a few seconds.</p>
-                  <div className="mt-6 flex items-center justify-center gap-5 text-sm">
-                    <button className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline" onClick={() => (signal.current.force = "failed")}>Simulate failure</button>
-                    <button className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline" onClick={() => (signal.current.force = "timeout")}>Simulate timeout</button>
-                  </div>
+                  <p className="mt-5 text-[18px] font-semibold">Waiting for {formatPhone(phone)}...</p>
+                  <p className="mx-auto mt-1.5 max-w-[360px] text-muted">
+                    {payments === "live"
+                      ? "The request is on their phone. They enter their M-Pesa PIN to approve it, and this till checks every few seconds."
+                      : "The pretend request is on its way. This demo settles in a moment."}
+                  </p>
+                  {payments === "live" ? (
+                    <>
+                      <div className="mt-6 flex items-center justify-center gap-5 text-sm">
+                        <button className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
+                          onClick={() => { signal.current.cancel = true; }}>Stop waiting</button>
+                      </div>
+                      <p className="mt-4 text-[13px] text-muted">The prompt shows "Paystack", not the shop's name.</p>
+                    </>
+                  ) : (
+                    <div className="mt-6 flex items-center justify-center gap-5 text-sm">
+                      <button className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline" onClick={() => (signal.current.force = "failed")}>Simulate failure</button>
+                      <button className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline" onClick={() => (signal.current.force = "timeout")}>Simulate timeout</button>
+                    </div>
+                  )}
                 </div>
               )}
 
               {method === "M-Pesa" && (mpesa === "failed" || mpesa === "timeout") && (
                 <div className="py-2">
                   <p className="text-[18px] font-semibold">{mpesa === "failed" ? "That request didn't go through." : "We didn't hear back in time."}</p>
-                  <p className="mt-1.5 max-w-[420px] text-muted">
-                    {mpesa === "failed"
+                  <p className="mt-1.5 max-w-[440px] text-muted">
+                    {note || (mpesa === "failed"
                       ? "The customer may have cancelled it, or their balance was low. No money has moved."
-                      : "Check whether they got an M-Pesa message before sending another request."}
+                      : "Check whether they got an M-Pesa message before sending another request.")}
                   </p>
                   <div className="mt-6 flex gap-3">
-                    <Primary className="h-14 flex-1" onClick={sendMpesa}>Send it again</Primary>
-                    <Secondary className="h-14 flex-1" onClick={() => finish("M-Pesa", { phone })}>They paid the Till</Secondary>
+                    <Primary className="h-14 flex-1" onClick={sendMpesa} disabled={!canSend || busy}>Send it again</Primary>
+                    {reference && (
+                      <Secondary className="h-14 flex-1" onClick={checkAgain} disabled={checking}>
+                        {checking ? "Checking..." : "Check again"}
+                      </Secondary>
+                    )}
                   </div>
+                  <button className="mx-auto mt-4 block text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
+                    onClick={() => finish("M-Pesa", cleanPhone ? { phone: cleanPhone } : {})}>
+                    They paid another way - confirm by hand
+                  </button>
                 </div>
               )}
 
@@ -295,7 +408,7 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
                   </div>
                   <Primary className="mt-6 h-14 w-full text-[17px]"
                     disabled={busy || !Number(cashPart) || Number(cashPart) >= totals.total}
-                    onClick={() => finish("Split", { cashPart: Number(cashPart), mpesaPart: totals.total - Number(cashPart), phone })}>
+                    onClick={() => finish("Split", { cashPart: Number(cashPart), mpesaPart: totals.total - Number(cashPart), ...(cleanPhone ? { phone: cleanPhone } : {}) })}>
                     Finish split payment
                   </Primary>
                 </div>

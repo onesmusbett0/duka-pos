@@ -19,13 +19,40 @@ export function beep(enabled: boolean, ok = true) {
 }
 
 /* ---------------------------- M-Pesa ---------------------------- */
-export type MpesaOutcome = "paid" | "failed" | "timeout";
-export interface MpesaProvider {
-  requestPayment(phone: string, amount: number, signal: { force?: MpesaOutcome }): Promise<{ outcome: MpesaOutcome; code?: string }>;
+export type MpesaOutcome = "paid" | "failed" | "timeout" | "cancelled";
+
+/** Controls a payment already in flight: leave the counter, or pretend to fail. */
+export interface MpesaSignal {
+  /** Demo only: settle the pretend payment this way instead of waiting. */
+  force?: MpesaOutcome;
+  /** Real payments only: stop waiting. The prompt may still be on their phone. */
+  cancel?: boolean;
 }
 
-/** Demo provider. The real Daraja integration drops in behind this same interface. */
+export interface MpesaReply {
+  outcome: MpesaOutcome;
+  /** The M-Pesa receipt number, once there is one. */
+  code?: string;
+  /** What to tell the shopkeeper, in the provider's own words where it has them. */
+  message?: string;
+  /** The provider's reference, so a late arrival can still be looked up. */
+  reference?: string;
+  /** What the provider actually took, in shillings, to check against the total. */
+  amount?: number;
+}
+
+export interface MpesaProvider {
+  /** True when a real payment provider decides the outcome. */
+  readonly live: boolean;
+  requestPayment(phone: string, amount: number, signal: MpesaSignal): Promise<MpesaReply>;
+}
+
+/**
+ * Demo provider, so the sample shop still shows both outcomes. The real Paystack
+ * provider in ./payments.ts drops in behind this same interface.
+ */
 export const mockMpesa: MpesaProvider = {
+  live: false,
   requestPayment(_phone, _amount, signal) {
     return new Promise((resolve) => {
       const started = Date.now();

@@ -39,7 +39,7 @@ export const TABLES = {
       id: "text", receiptNo: "text", createdAt: "time", subtotal: "number",
       discount: "number", vatIncluded: "number", total: "number", payment: "text",
       cashPart: "number", mpesaPart: "number", received: "number", change: "number",
-      mpesaCode: "text", phone: "text",
+      mpesaCode: "text", phone: "text", mpesaRef: "text",
     },
     // `change` is a reserved-ish word and would read badly in a query, so the
     // column is change_given while the app keeps calling it change.

@@ -50,6 +50,8 @@ export interface Sale {
   change?: number;
   mpesaCode?: string;
   phone?: string;
+  /** The Paystack reference, when the customer paid by online M-Pesa. */
+  mpesaRef?: string;
   clientAt?: number;
 }
 

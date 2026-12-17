@@ -61,9 +61,10 @@ The API itself:
 Product photos go from the browser straight to Vercel Blob with that token, so
 the picture never passes through a function; only its URL and hash travel
 through the database. Each till authenticates with its own token, stored only
-as a hash, so a lost phone can be revoked on its own. `DATABASE_URL`,
-`SHOP_SETUP_CODE` and `BLOB_READ_WRITE_TOKEN` live in `.env.local` (git-ignored)
-and in the Vercel project's environment.
+as a hash, so a lost phone can be revoked on its own. The server's secrets -
+`DATABASE_URL`, `SHOP_SETUP_CODE`, `BLOB_READ_WRITE_TOKEN` and, once payments
+are connected, `PAYSTACK_SECRET_KEY` - live in `.env.local` (git-ignored) and in
+the Vercel project's environment. None of them ever reaches the browser.
 
 The passcode is a salted SHA-256 hash from the Web Crypto API and stays on the
 till: it is stripped before anything leaves the device. Because browser storage
@@ -108,6 +109,45 @@ each other's sequence instead of both printing MM-1043. Two sales made while bot
 are offline can still share a number - nothing can prevent that without a
 connection - and the sale's own id stays unique regardless.
 
+## Taking money by M-Pesa
+
+It is a real STK push, not a Paystack window. The till sends the phone number and
+the amount it already has to `POST /api/payments/mpesa`; the shop's server -
+the only place `PAYSTACK_SECRET_KEY` exists - asks Paystack to charge with
+`mobile_money: { provider: "mpesa" }`, and the customer gets the ordinary prompt
+on their own phone. Nothing is redirected, no popup opens, and the browser never
+sees the key.
+
+A mobile money payment finishes on the customer's phone rather than in the
+request that starts it, so the first answer only means the prompt was sent. The
+till then asks `GET /api/payments/mpesa?reference=...`, which is Paystack's
+verify call behind the till's own token, every four seconds for about three
+minutes - Paystack's own window. A payment that is still being approved is never
+treated as lost: only `success` is paid, only `failed` and `reversed` are failed,
+and everything else stays open. When the answer comes back paid, the sale keeps
+the M-Pesa code and the Paystack reference (`mpesa_ref`), so it can be traced in
+the dashboard afterwards. Confirmation is by verify rather than a webhook, since
+a counter needs the answer now and verify is the authoritative one; a webhook is
+only a notification and would add a dashboard step for no immediate gain.
+
+The amount is checked, not assumed: if Paystack recorded a different figure from
+the sale total, the till refuses to finish and says so. Every attempt gets a fresh
+reference, so "Send it again" is a new charge rather than a duplicate.
+
+With no key set the till does not pretend. The M-Pesa tile says online M-Pesa is
+not set up and keeps the manual "customer paid the Till" button, which is how it
+worked before. The sample shop, which is only being looked at, keeps its pretend
+request so both outcomes stay demonstrable. Settings → Online payments says which
+mode the server is in. Two honest details: Paystack's prompt shows Paystack's
+name rather than the shop's, and the money settles into the shop's Paystack
+account rather than straight to M-Pesa.
+
+To connect it, add `PAYSTACK_SECRET_KEY` (an `sk_test_...` key first) to the
+Vercel project's environment and redeploy. Test mode approves `+254 710 000 000`
+without asking for a PIN. Card is still the physical reader: charging a card
+directly through Paystack needs the card's own details and PCI compliance, so
+Paystack Checkout would be the route if that is wanted later.
+
 ## Hardware
 
 - **Barcode scanners.** Most scanners are keyboards in disguise, so
@@ -127,19 +167,25 @@ connection - and the sale's own id stays unique regardless.
   Web Serial, USB or Bluetooth where Chrome and Edge offer them. Safari and
   Firefox fall back to the browser dialog, and Settings says so in plain
   words. WhatsApp sharing is a `wa.me` link with a text receipt.
-- **M-Pesa** is a mock behind `MpesaProvider`: success after four seconds,
-  with buttons to simulate failure and timeout, plus manual Till
-  confirmation. Daraja drops in behind the same interface.
+- **M-Pesa** is a real STK push through Paystack (`server/paystack.ts`,
+  `api/payments/mpesa.ts`), waited on until the customer answers, with manual
+  Till confirmation always available. The sample shop keeps the mock provider so
+  the failure and timeout states can still be seen, and `src/lib/payments.ts`
+  chooses between them from the server's own health answer rather than guessing.
 
 ## The shape of the code
 
 ```
 src/lib/        money (shelf prices already include VAT), motion tokens,
-                Dexie schema, repositories, seed shop, hardware + M-Pesa
-src/hooks/      the keyboard-wedge scanner listener
+                Dexie schema, repositories, seed shop, hardware, receipts,
+                payments (M-Pesa STK through Paystack), sync
+src/hooks/      the keyboard-wedge scanner listener, sync status
 src/stores/     the cart, in Zustand
 src/components/ shared pieces, dialogs, Sell/Products, Reports/Settings
-tests/          Vitest for money, VAT, barcode formats, ESC/POS, seed data
+shared/         Kenyan phone rules, used by both the till and the server
+server/         Neon schema and sync, device tokens, Paystack
+api/            the functions Vercel serves: sync, photos, payments
+tests/          Vitest for money, VAT, barcodes, ESC/POS, sync, payments
 ```
 
 ## Audit against the brief

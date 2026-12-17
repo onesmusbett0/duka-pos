@@ -82,6 +82,11 @@ create index if not exists sales_created_idx on sales (created_at desc);
 create index if not exists sales_receipt_idx on sales (receipt_no);
 create index if not exists sales_seq_idx on sales (server_seq);
 
+-- Added after the first release. The Paystack reference behind an online M-Pesa
+-- payment, so a sale can be found in the dashboard later even though the phone
+-- shows a different M-Pesa code. Null whenever the shop was not paid online.
+alter table sales add column if not exists mpesa_ref text;
+
 create table if not exists sale_items (
   id          text primary key,
   sale_id     text not null references sales (id),

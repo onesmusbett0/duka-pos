@@ -78,6 +78,12 @@ describe("sync column mapping", () => {
     expect(columns).not.toContain("change");
   });
 
+  it("carries the Paystack reference with the sale it paid for", () => {
+    const { columns, values } = rowToDb(TABLES.sales, { id: "s1", mpesaRef: "duka-9" }, "device-1");
+    expect(columns).toContain("mpesa_ref");
+    expect(values[columns.indexOf("mpesa_ref")]).toBe("duka-9");
+  });
+
   it("leaves out fields the till did not mention, so defaults and stored values stand", () => {
     const { columns } = rowToDb(TABLES.products, { id: "p2", name: "Salt 1kg" }, "device-1");
     expect(columns).toContain("name");

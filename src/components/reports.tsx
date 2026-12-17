@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Bluetooth, Camera, Check, CloudOff, Cloudy, Download, Link2, Lock, Moon, Plus, Printer, RefreshCw, ScanBarcode, Sun, Upload, Unlink, Usb,
@@ -11,6 +11,7 @@ import { beep, connectPrinter, directPrinter, hardwareSupport, receiptText } fro
 import { downloadReceiptPdf } from "../lib/receiptPdf";
 import { timeAgo } from "../lib/timeAgo";
 import { enrollTill, sync, unpair } from "../lib/sync/engine";
+import { refreshPaymentCheck, shopPayments, type ShopPayments } from "../lib/payments";
 import { useBarcodeScanner, guessFormat, type ScanEvent } from "../hooks/useBarcodeScanner";
 import { useSyncStatus } from "../hooks/useSyncStatus";
 import { Modal } from "./dialogs";
@@ -363,7 +364,7 @@ export function Reports({ ctx }: { ctx: AppCtx }) {
 
 const PANELS = [
   ["shop", "Shop details"], ["receipts", "Receipts"], ["vat", "VAT and eTIMS"],
-  ["hardware", "Hardware"], ["sync", "Two tills"], ["backup", "Backup and restore"], ["passcode", "Passcode and theme"],
+  ["hardware", "Hardware"], ["sync", "Two tills"], ["payments", "Online payments"], ["backup", "Backup and restore"], ["passcode", "Passcode and theme"],
 ] as const;
 type Panel = (typeof PANELS)[number][0];
 
@@ -467,6 +468,70 @@ function SyncPanel({ ctx }: { ctx: AppCtx }) {
           </Primary>
         </>
       )}
+    </div>
+  );
+}
+
+/** Whether online M-Pesa can be charged at all, and in which mode. */
+function PaymentsPanel() {
+  const [shop, setShop] = useState<ShopPayments | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  async function check() {
+    setChecking(true);
+    refreshPaymentCheck();
+    setShop(await shopPayments());
+    setChecking(false);
+  }
+  useEffect(() => { void check(); }, []);
+
+  return (
+    <div className="max-w-2xl">
+      <h2 className="text-[20px] font-semibold">Online payments</h2>
+      <p className="mt-3 leading-6 text-muted">
+        When M-Pesa is connected, the customer gets the usual prompt on their own phone and enters their PIN. No
+        Paystack window opens and this till never sees an account key - the shop's server holds it and asks Paystack
+        to send the request.
+      </p>
+
+      {shop && (
+        <div className="mt-7 rounded-2xl bg-surface p-6">
+          <div className="flex items-center gap-3">
+            {shop.configured ? <Check size={22} className="text-success" /> : <CloudOff size={22} className="text-warning" />}
+            <p className="font-semibold">
+              {!shop.reachable
+                ? "Could not reach the shop's server"
+                : shop.configured
+                  ? (shop.mode === "live" ? "Connected, taking live payments" : "Connected, in test mode")
+                  : "Not connected"}
+            </p>
+          </div>
+          <p className="mt-2 text-[15px] leading-6 text-muted">
+            {!shop.reachable
+              ? "Check this till's internet connection and try again. Nothing is lost: the till still sells, and M-Pesa can be confirmed by hand."
+              : !shop.configured
+                ? "The shop's server has no Paystack key yet, so the M-Pesa tile asks you to confirm the Till payment by hand. Everything else works exactly as before."
+                : shop.mode === "live"
+                  ? "Real money moves. Each online M-Pesa sale stores the M-Pesa code and the Paystack reference, so it can be traced later."
+                  : "No real money moves while the shop is in test mode. Try it with 0710 000 000, which Paystack approves without asking for a PIN."}
+          </p>
+          {shop.reachable && !shop.configured && (
+            <p className="mt-3 text-[15px] leading-6 text-muted">
+              Add PAYSTACK_SECRET_KEY to this project's environment on Vercel and redeploy. It is a server value, so
+              it never reaches a browser.
+            </p>
+          )}
+          <Secondary className="mt-5" onClick={check} disabled={checking}>
+            <RefreshCw size={16} /> {checking ? "Checking..." : "Check again"}
+          </Secondary>
+        </div>
+      )}
+
+      <p className="mt-6 text-[13px] leading-5 text-muted">
+        The prompt shows Paystack's name rather than the shop's, because the request travels through Paystack, and
+        the money settles into the shop's Paystack account. A customer who would rather pay the Till directly can
+        always be confirmed by hand.
+      </p>
     </div>
   );
 }
@@ -710,6 +775,7 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
           )}
 
           {panel === "sync" && <SyncPanel ctx={ctx} />}
+          {panel === "payments" && <PaymentsPanel />}
 
           {panel === "backup" && (
             <div className="max-w-xl">
