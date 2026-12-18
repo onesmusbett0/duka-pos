@@ -199,18 +199,10 @@ function Unlock({ settings, onUnlock, onResetPasscode }: {
               <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
                 className="overflow-hidden text-left text-sm leading-6 text-muted">
                 <div className="mt-4 rounded-xl bg-surface p-4">
-                  <p>
-                    The shop setup code can reset the passcode without deleting the data. The passcode is only a
-                    screen lock: shop records in this browser are not encrypted.
-                  </p>
                   <button type="button" onClick={() => setRecovering(true)}
-                    className="mt-3 font-semibold text-accent hover:text-accent-hover">
+                    className="font-semibold text-accent hover:text-accent-hover">
                     Reset passcode with shop setup code
                   </button>
-                  <p className="mt-3">
-                    Without the code or an internet connection, resetting means clearing this browser's data - keep a
-                    backup file close if you do.
-                  </p>
                 </div>
               </motion.div>
             )}

@@ -680,7 +680,7 @@ function ProductImagePicker({ onClose, onSelect, onImport }: {
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-[24px] font-bold leading-8">Choose a product image</h2>
-            <p className="mt-1 text-sm text-muted">Search common shop items, then select a picture.</p>
+            <p className="mt-1 text-sm text-muted">Choose a photo or an unbranded illustration.</p>
           </div>
           <button onClick={onClose} aria-label="Close image picker" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink">
             <X size={19} />
@@ -688,7 +688,7 @@ function ProductImagePicker({ onClose, onSelect, onImport }: {
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted">Search common shop items or import your own.</p>
+          <p className="text-sm text-muted">Photos are generic; import a photo of the exact item when needed.</p>
           <button type="button" onClick={() => importInput.current?.click()}
             className="inline-flex h-10 items-center gap-2 rounded-xl border border-line-strong bg-paper px-3.5 text-sm font-medium hover:bg-surface">
             <ImagePlus size={16} /> Import image
@@ -726,7 +726,12 @@ function ProductImagePicker({ onClose, onSelect, onImport }: {
                 className="min-w-0 overflow-hidden rounded-xl border border-line bg-paper text-left transition-colors hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <Thumb product={image} className="aspect-square w-full bg-surface" />
-                <span className="block truncate px-3 py-2.5 text-sm font-medium">{image.name}</span>
+                <span className="flex items-center justify-between gap-2 px-3 py-2.5">
+                  <span className="truncate text-sm font-medium">{image.name}</span>
+                  <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[10px] text-muted">
+                    {image.imageSheet.startsWith("illustration-") ? "Illustration" : "Photo"}
+                  </span>
+                </span>
               </button>
             ))}
           </div>

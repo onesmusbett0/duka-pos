@@ -18,7 +18,7 @@ export interface Product {
   category: Category;
   vat: boolean;
   expiry?: string;
-  /** Seed photography is a cell in a 3x3 sheet under /public/products. */
+  /** A built-in product photo or illustration is a cell in a 3x3 sheet under /public/products. */
   imageSheet?: string;
   imageIndex?: number;
   /** Uploaded photos are compressed WebP blobs, max 600px. */

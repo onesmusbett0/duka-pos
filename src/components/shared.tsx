@@ -86,7 +86,7 @@ const TILE_TONES = [
 /**
  * A product picture, in order of preference: the owner's own photo (a blob
  * from IndexedDB), a photo taken on the other till (shown from storage until it
- * is cached locally), the seeded photography, then a soft letter tile. There's
+ * is cached locally), the built-in photo or illustration, then a soft letter tile. There's
  * never a broken-image icon.
  */
 export function Thumb({ product, className = "" }: { product: Pick<Product, "name" | "imageSheet" | "imageIndex" | "imageBlob" | "photoUrl">; className?: string }) {
@@ -102,11 +102,12 @@ export function Thumb({ product, className = "" }: { product: Pick<Product, "nam
   if (product.photoUrl) return <img src={product.photoUrl} alt="" className={`object-cover ${className}`} />;
   if (product.imageSheet) {
     const i = product.imageIndex ?? 0;
+    const extension = product.imageSheet.startsWith("illustration-") ? "svg" : "jpg";
     return (
       <div
         role="img" aria-label={product.name} className={className}
         style={{
-          backgroundImage: `url(/products/${product.imageSheet}.jpg)`,
+          backgroundImage: `url(/products/${product.imageSheet}.${extension})`,
           backgroundSize: "307% 307%",
           backgroundPosition: `${(i % 3) * 50}% ${Math.floor(i / 3) * 50}%`,
           backgroundColor: "#faf8f5",
