@@ -2,17 +2,8 @@ import type { Sale } from "./db";
 
 /**
  * The next receipt number, derived from the highest one the shop already knows
- * about.
- *
- * A till keeping its own running counter is fine for one counter and wrong for
- * two: both start from the same place and both hand out MM-1043. Deriving the
- * number from the sales actually present - including the ones that arrived from
- * the other till through a sync - means the two counters continue each other's
- * sequence instead of racing it.
- *
- * Two sales made while both counters are offline can still share a number.
- * Nothing can prevent that without a connection, which is the whole point of the
- * till working offline, and the sale's own id stays unique either way.
+ * about. A server-assigned till code makes the full receipt number distinct
+ * even when two tills sell offline from the same starting number.
  */
 export const RECEIPT_PREFIX = "MM-";
 
@@ -32,6 +23,7 @@ export function nextReceiptValue(sales: Pick<Sale, "receiptNo">[], counter: numb
   return highest;
 }
 
-export function formatReceiptNo(value: number): string {
-  return `${RECEIPT_PREFIX}${String(value).padStart(4, "0")}`;
+export function formatReceiptNo(value: number, receiptCode?: string): string {
+  const till = receiptCode ? `${receiptCode}-` : "";
+  return `${RECEIPT_PREFIX}${till}${String(value).padStart(4, "0")}`;
 }

@@ -61,8 +61,9 @@ The API itself:
 | Endpoint | What it does |
 | --- | --- |
 | `GET /api/health` | Reports the tables it can see and whether the environment is wired up |
-| `POST /api/devices/enroll` | Trades the shop setup code for this till's own token |
-| `GET /api/sync/pull?since=N` | Everything changed since cursor N, tombstones included |
+| `POST /api/devices/enroll` | Trades the shop setup code for this till's token and unique receipt code |
+| `POST /api/recovery/verify` | Checks the shop setup code so a locked-out owner can reset this till's passcode |
+| `GET /api/sync/pull?since=N` | Everything changed since cursor N, tombstones included, plus this till's receipt code |
 | `POST /api/sync/push` | Rows this till changed while offline |
 | `POST /api/photos/upload` | Issues a short-lived token for a browser-to-Blob upload |
 | `POST /api/payments/mpesa` | Starts a Safaricom Daraja STK push to the shop's Till |
@@ -79,11 +80,24 @@ live in `.env.local` (git-ignored) and in the Vercel project's environment. None
 `.env.example` lists what the code reads so none of it has to be remembered.
 
 The passcode is a salted SHA-256 hash from the Web Crypto API and stays on the
-till: it is stripped before anything leaves the device. Because browser storage
-can only be cleared by hand - a refresh, a restart or a power cut all survive -
-Settings → Backup still exports the whole shop as JSON, imports it again, and
-nudges gently when the last backup is over a week old. A service worker keeps
-the till itself available offline, and deliberately never caches `/api/`.
+till: it is stripped before anything leaves the device, including sync and
+backup files. If the owner forgets it, the lock screen's "Forgot your
+passcode?" flow can reset it after checking the shop's setup code online
+(`POST /api/recovery/verify`); the shop's data stays put. Without that code or
+a connection, clearing browser storage and restoring a backup is the fallback,
+and a restore keeps the till's current lock rather than any old passcode from
+the file. Because browser storage can only be cleared by hand - a refresh, a
+restart or a power cut all survive - Settings → Backup still exports the whole
+shop as JSON, imports it again, and nudges gently when the last backup is over
+a week old. A service worker keeps the till itself available offline, and
+deliberately never caches `/api/`.
+
+The passcode is only an application screen lock. Local IndexedDB records are
+not encrypted at rest, so someone with access to this browser profile may be
+able to read the shop data and attempt offline guesses against the six-digit
+passcode hash. A fresh page load always asks for the passcode; the app does not
+trust a stored “unlocked” flag. Protect the device/browser profile and keep
+regular backups.
 
 ## Two tills, one shop
 
@@ -102,7 +116,8 @@ is the whole client half, and it sits behind the same repository interfaces:
 Settings are shared by field, not by row: the shop name, KRA PIN, VAT switch and
 receipt line travel, while the printer, paper width, theme, beep and this till's
 own name stay put. The passcode hash and salt are stripped before anything is
-sent, so a stolen database dump cannot be attacked offline for a six-digit code.
+sent to the shared database. They remain in local IndexedDB and are not a
+protection against someone who obtains a copy of this till's browser data.
 Product photos upload straight to Blob and only their URL and hash travel; each
 till then caches the picture locally, so browsing the shelves still works with no
 internet. Pairing lives in Settings → Two tills, and the sidebar says whether
@@ -115,11 +130,11 @@ hidden by a clamp. Both sales exist in `stock_movements`, so the story is
 auditable, and counting the shelf and setting the count puts the two tills back
 in agreement.
 
-Receipt numbers are derived from the highest number the shop already knows about,
-including sales that arrived from the other counter, so the two tills continue
-each other's sequence instead of both printing MM-1043. Two sales made while both
-are offline can still share a number - nothing can prevent that without a
-connection - and the sale's own id stays unique regardless.
+Each paired till receives its own server-assigned receipt code. Receipt numbers
+include that code (for example `MM-A-1043` and `MM-B-1043`), so both tills can
+keep selling offline without issuing the same receipt number. The numeric part
+continues from the highest sale number that till knows about. Receipts already
+issued before this change keep their original numbers.
 
 ## Taking money by M-Pesa
 

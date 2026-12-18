@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Banknote, Camera, Check, ChevronDown, Download, Flashlight, ImagePlus,
-  Printer, RefreshCw, ScanLine, Smartphone, Split, X,
+  Printer, RefreshCw, ScanLine, Search, Smartphone, Split, X,
 } from "lucide-react";
 import { backdropMotion, dialogMotion, drawerMotion, EASE } from "../lib/motion";
 import { cartTotals, kes, marginPercent } from "../lib/money";
@@ -11,12 +11,13 @@ import { salesRepo, productsRepo } from "../lib/repositories";
 import { beep, compressPhoto, directPrinter, mockMpesa, receiptText, type MpesaSignal } from "../lib/hardware";
 import { checkMpesaPayment, isDemoTill, onlineMpesa, shopPayments } from "../lib/payments";
 import { formatPhone, isKenyanPhone, normalizePhone } from "../../shared/phone";
-import { isPaired } from "../lib/sync/engine";
+import { getState, isPaired } from "../lib/sync/engine";
 import { downloadReceiptPdf } from "../lib/receiptPdf";
 import { formatReceiptNo, nextReceiptValue } from "../lib/receipts";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { createFrameDecoder } from "../lib/barcodeCamera";
 import { uploadPhoto } from "../lib/sync/photo";
+import { searchProductImages, type ProductImageOption } from "../lib/productImages";
 import { useCart } from "../stores/cart";
 import {
   AnimatedMoney, Primary, Secondary, Thumb, Toggle, hintCls, inputCls, labelCls,
@@ -107,13 +108,14 @@ export function PaymentDialog({ ctx, onClose }: { ctx: AppCtx; onClose: () => vo
   async function finish(payment: PaymentMethod, extra: Partial<SaleWithItems> = {}) {
     if (busy) return;
     setBusy(true);
-    // Taken from the highest receipt the shop knows about, so a sale made on
-    // the other counter pushes this one's numbering along instead of resetting it.
+    const syncState = await getState();
+    // The shared numeric sequence follows sales already known to this till;
+    // the server-assigned till code keeps offline receipts distinct.
     const receiptValue = nextReceiptValue(ctx.sales, ctx.settings.receiptCounter);
     const created = await salesRepo.create(
       {
         id: uid(),
-        receiptNo: formatReceiptNo(receiptValue),
+        receiptNo: formatReceiptNo(receiptValue, syncState?.receiptCode),
         createdAt: Date.now(),
         subtotal: totals.subtotal, discount: totals.discount, vatIncluded: totals.vatIncluded, total: totals.total,
         payment, ...extra,
@@ -663,6 +665,191 @@ export function CameraDialog({ ctx, camera, onClose }: { ctx: AppCtx; camera: Ca
 
 const CATEGORIES: Category[] = ["Staples", "Fresh", "Drinks", "Pantry", "Home"];
 
+function ProductImagePicker({ onClose, onSelect, onImport }: {
+  onClose: () => void;
+  onSelect: (image: ProductImageOption) => void;
+  onImport: (file: File) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const images = useMemo(() => searchProductImages(query), [query]);
+  const importInput = useRef<HTMLInputElement>(null);
+
+  return (
+    <Modal onClose={onClose} wide label="Choose a product image">
+      <div className="p-6 sm:p-8">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-[24px] font-bold leading-8">Choose a product image</h2>
+            <p className="mt-1 text-sm text-muted">Search common shop items, then select a picture.</p>
+          </div>
+          <button onClick={onClose} aria-label="Close image picker" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink">
+            <X size={19} />
+          </button>
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">Search common shop items or import your own.</p>
+          <button type="button" onClick={() => importInput.current?.click()}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-line-strong bg-paper px-3.5 text-sm font-medium hover:bg-surface">
+            <ImagePlus size={16} /> Import image
+          </button>
+          <input ref={importInput} type="file" accept="image/*" className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) onImport(file);
+              event.currentTarget.value = "";
+            }} />
+        </div>
+
+        <label className="relative mt-3 block">
+          <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
+          <input
+            autoFocus
+            aria-label="Search product images"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search soap, milk, flour..."
+            className={`${inputCls} h-12 pl-11`}
+          />
+        </label>
+
+        <p className="mt-3 text-xs text-muted" aria-live="polite">
+          {images.length} {images.length === 1 ? "image" : "images"}
+        </p>
+        {images.length ? (
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+            {images.map((image) => (
+              <button
+                key={image.id}
+                type="button"
+                onClick={() => onSelect(image)}
+                className="min-w-0 overflow-hidden rounded-xl border border-line bg-paper text-left transition-colors hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <Thumb product={image} className="aspect-square w-full bg-surface" />
+                <span className="block truncate px-3 py-2.5 text-sm font-medium">{image.name}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-5 rounded-xl bg-surface px-4 py-6 text-center text-sm text-muted">
+            No matching pictures. Try another search or add your own photo.
+          </p>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function ProductPhotoCapture({ onClose, onCapture }: {
+  onClose: () => void;
+  onCapture: (photo: Blob) => void;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const [cameraState, setCameraState] = useState<"opening" | "ready" | "unavailable">("opening");
+  const [cameraMessage, setCameraMessage] = useState("");
+  const [captureError, setCaptureError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraState("unavailable");
+        setCameraMessage("This browser can't open a camera. Choose a file or use a preset image instead.");
+        return;
+      }
+
+      try {
+        const cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+        if (!active) {
+          cameraStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream.current = cameraStream;
+        if (!video.current) throw new Error("The camera preview could not be opened.");
+        video.current.srcObject = cameraStream;
+        await video.current.play();
+        setCameraState("ready");
+      } catch (error) {
+        if (!active) return;
+        const name = (error as Error).name;
+        setCameraMessage(
+          name === "NotAllowedError" || name === "PermissionDeniedError"
+            ? "Camera access is blocked. Allow camera access in your browser settings, then try again."
+            : name === "NotFoundError" || name === "DevicesNotFoundError"
+              ? "No camera was found. Choose a file or use a preset image instead."
+              : "The camera couldn't be opened. Check your browser permissions and try again.",
+        );
+        setCameraState("unavailable");
+      }
+    })();
+
+    return () => {
+      active = false;
+      stream.current?.getTracks().forEach((track) => track.stop());
+      stream.current = null;
+    };
+  }, []);
+
+  function capture() {
+    const frame = video.current;
+    if (!frame || frame.videoWidth === 0 || frame.videoHeight === 0) {
+      setCaptureError("The camera isn't ready yet. Try again in a moment.");
+      return;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = frame.videoWidth;
+    canvas.height = frame.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setCaptureError("This browser couldn't capture the photo. Please try again.");
+      return;
+    }
+    context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((photo) => {
+      if (photo) onCapture(photo);
+      else setCaptureError("This browser couldn't capture the photo. Please try again.");
+    }, "image/jpeg", 0.92);
+  }
+
+  return (
+    <Modal onClose={onClose} wide label="Take a product photo">
+      <div className="p-6 sm:p-8">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-[24px] font-bold leading-8">Take a photo</h2>
+            <p className="mt-1 text-sm text-muted">Frame the product, then take its picture.</p>
+          </div>
+          <button onClick={onClose} aria-label="Close camera" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink">
+            <X size={19} />
+          </button>
+        </div>
+        <div className="relative mt-5 aspect-[4/3] overflow-hidden rounded-2xl bg-[#17150f]">
+          <video ref={video} playsInline muted className="h-full w-full object-cover" />
+          {cameraState !== "ready" && (
+            <div className="absolute inset-0 grid place-items-center bg-surface p-6 text-center">
+              <p className="max-w-sm text-sm leading-6 text-muted">
+                {cameraState === "opening" ? "Opening the camera…" : cameraMessage}
+              </p>
+            </div>
+          )}
+        </div>
+        {captureError && <p className="mt-3 text-sm font-medium text-danger" role="alert">{captureError}</p>}
+        <div className="mt-5 flex justify-end gap-3">
+          <Secondary type="button" onClick={onClose}>Cancel</Secondary>
+          <Primary type="button" onClick={capture} disabled={cameraState !== "ready"}>
+            <Camera size={17} /> Take photo
+          </Primary>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: DrawerState; onClose: () => void }) {
   const editing = drawer.product;
   const [name, setName] = useState(editing?.name ?? "");
@@ -676,13 +863,16 @@ export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: D
   const [vat, setVat] = useState(editing?.vat ?? true);
   const [more, setMore] = useState(Boolean(drawer.barcode) || false);
   const [photo, setPhoto] = useState<Blob | undefined>(editing?.imageBlob);
+  const [imageSheet, setImageSheet] = useState(editing?.imageSheet);
+  const [imageIndex, setImageIndex] = useState(editing?.imageIndex);
+  const [photoUrl, setPhotoUrl] = useState(editing?.photoUrl);
+  const [photoHash, setPhotoHash] = useState(editing?.photoHash);
   const [photoNote, setPhotoNote] = useState("");
+  const [imagePickerOpen, setImagePickerOpen] = useState(false);
+  const [photoCameraOpen, setPhotoCameraOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const fileInput = useRef<HTMLInputElement>(null);
-  const cameraInput = useRef<HTMLInputElement>(null);
-
   // The pack in her hand can fill this in: the field listens for the scanner.
   useBarcodeScanner((scan) => { setBarcode(scan.code); setMore(true); setError(""); beep(ctx.settings.beep); },
     { prefix: ctx.settings.scannerPrefix, suffix: ctx.settings.scannerSuffix });
@@ -693,11 +883,13 @@ export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: D
     : undefined;
   const margin = marginPercent(Number(price), Number(cost));
 
-  async function takePhoto(file?: File) {
+  async function takePhoto(file?: File | Blob) {
     if (!file) return;
     try {
       const blob = await compressPhoto(file);
       setPhoto(blob);
+      setPhotoUrl(undefined);
+      setPhotoHash(undefined);
       setPhotoNote(`Cropped square and tidied up - ${Math.max(1, Math.round(blob.size / 1024))} KB, so it won't slow anything down.`);
     } catch { setPhotoNote("That picture didn't work. Try another one?"); }
   }
@@ -715,15 +907,15 @@ export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: D
     // Only a picture that is new or has been replaced needs to go up. The
     // upload is skipped when the photo is unchanged, and a failure here is not
     // fatal: the picture still lives on this till either way.
-    let photoUrl = editing?.photoUrl;
-    let photoHash = editing?.photoHash;
+    let nextPhotoUrl = photoUrl;
+    let nextPhotoHash = photoHash;
     let note = "";
     if (photo && photo !== editing?.imageBlob) {
       setSaving(true);
       try {
         const uploaded = await uploadPhoto(photo);
-        photoUrl = uploaded.url;
-        photoHash = uploaded.hash;
+        nextPhotoUrl = uploaded.url;
+        nextPhotoHash = uploaded.hash;
       } catch {
         note = " The photo is saved on this till, but not shared with the shop yet.";
       } finally {
@@ -736,8 +928,8 @@ export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: D
       name: name.trim(), price: Number(price), stock: Number(stock) || 0,
       cost: Number(cost) || 0, barcode: barcode.trim(), category,
       lowAt: Number(lowAt) || 5, expiry: expiry || undefined, vat,
-      imageSheet: editing?.imageSheet, imageIndex: editing?.imageIndex, imageBlob: photo,
-      photoUrl, photoHash,
+      imageSheet, imageIndex, imageBlob: photo,
+      photoUrl: nextPhotoUrl, photoHash: nextPhotoHash,
       sort: editing?.sort ?? ctx.products.length,
     };
     await productsRepo.save(product);
@@ -762,21 +954,25 @@ export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: D
             onDrop={(e) => { e.preventDefault(); setDragging(false); takePhoto(e.dataTransfer.files[0]); }}
             className={`flex gap-5 rounded-2xl border p-4 transition-colors ${dragging ? "border-accent bg-accent-soft" : "border-line bg-surface"}`}
           >
-            <Thumb product={{ name: name || "?", imageSheet: editing?.imageSheet, imageIndex: editing?.imageIndex, imageBlob: photo }}
-              className="h-32 w-32 shrink-0 rounded-2xl text-[18px]" />
-            <div className="min-w-0 py-1">
-              <p className="font-semibold leading-6">A photo helps you spot it fast</p>
-              <p className="mt-1 text-sm leading-5 text-muted">Drop one here, or:</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button onClick={() => cameraInput.current?.click()} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line-strong bg-paper px-3.5 text-sm font-medium hover:bg-surface">
-                  <Camera size={16} /> Take photo
+            <div className="w-full">
+              <div className="flex items-center gap-4">
+                <Thumb product={{ name: name || "?", imageSheet, imageIndex, imageBlob: photo, photoUrl }}
+                  className="h-24 w-24 shrink-0 rounded-xl text-[18px]" />
+                <div className="min-w-0">
+                  <p className="font-semibold leading-6">Product image</p>
+                  <p className="mt-1 text-sm leading-5 text-muted">Drop a photo here, take one, or choose an image.</p>
+                </div>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                <button type="button" onClick={() => setPhotoCameraOpen(true)}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line-strong bg-paper px-3 text-sm font-medium transition-colors hover:bg-surface">
+                  <Camera size={17} /> Take photo
                 </button>
-                <button onClick={() => fileInput.current?.click()} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line-strong bg-paper px-3.5 text-sm font-medium hover:bg-surface">
-                  <ImagePlus size={16} /> Choose a file
+                <button type="button" onClick={() => setImagePickerOpen(true)}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line-strong bg-paper px-3 text-sm font-medium transition-colors hover:bg-surface">
+                  <ImagePlus size={17} /> Choose a file
                 </button>
               </div>
-              <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={(e) => takePhoto(e.target.files?.[0])} />
-              <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => takePhoto(e.target.files?.[0])} />
             </div>
           </div>
           {photoNote && <p className="mt-2 text-sm text-muted">{photoNote}</p>}
@@ -869,6 +1065,33 @@ export function ProductDrawer({ ctx, drawer, onClose }: { ctx: AppCtx; drawer: D
           </Primary>
         </div>
       </motion.aside>
+      {imagePickerOpen && (
+        <ProductImagePicker
+          onClose={() => setImagePickerOpen(false)}
+          onImport={(file) => {
+            setImagePickerOpen(false);
+            void takePhoto(file);
+          }}
+          onSelect={(image) => {
+            setImageSheet(image.imageSheet);
+            setImageIndex(image.imageIndex);
+            setPhoto(undefined);
+            setPhotoUrl(undefined);
+            setPhotoHash(undefined);
+            setPhotoNote(`${image.name} image selected.`);
+            setImagePickerOpen(false);
+          }}
+        />
+      )}
+      {photoCameraOpen && (
+        <ProductPhotoCapture
+          onClose={() => setPhotoCameraOpen(false)}
+          onCapture={(captured) => {
+            setPhotoCameraOpen(false);
+            void takePhoto(captured);
+          }}
+        />
+      )}
     </div>
   );
 }

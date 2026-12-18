@@ -21,7 +21,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const body = await readJson<Body>(req, 8 * 1024);
 
     const device = await enroll(String(body.name ?? "Till"), String(body.code ?? ""));
-    send(res, 200, { deviceId: device.id, token: device.token });
+    send(res, 200, { deviceId: device.id, token: device.token, receiptCode: device.receiptCode });
   } catch (error) {
     fail(res, error);
   }

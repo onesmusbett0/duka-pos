@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { formatReceiptNo, nextReceiptValue, receiptNumber } from "../src/lib/receipts";
+import { receiptCodeFromSequence } from "../shared/receiptCode";
 
 /*
- * Two counters must not both print MM-1043.
+ * Two counters must not both print the same receipt number.
  *
  * A till that has just been paired sees the other counter's sales, so the
  * numbering has to read from those rather than from its own little counter.
@@ -36,5 +37,19 @@ describe("receipt numbering across two tills", () => {
   it("reads back a number it printed", () => {
     expect(receiptNumber("MM-1043")).toBe(1043);
     expect(receiptNumber("MM-0001")).toBe(1);
+  });
+
+  it("uses a unique till code while preserving the numeric sequence", () => {
+    expect(receiptCodeFromSequence("1")).toBe("A");
+    expect(receiptCodeFromSequence("26")).toBe("Z");
+    expect(receiptCodeFromSequence("27")).toBe("AA");
+    expect(receiptCodeFromSequence("52")).toBe("AZ");
+    expect(receiptCodeFromSequence("53")).toBe("BA");
+    expect(formatReceiptNo(1043, "B")).toBe("MM-B-1043");
+    expect(receiptNumber("MM-B-1043")).toBe(1043);
+  });
+
+  it("rejects an invalid till code sequence", () => {
+    expect(() => receiptCodeFromSequence("0")).toThrow(RangeError);
   });
 });

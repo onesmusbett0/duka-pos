@@ -21,6 +21,7 @@
 -- Pulling is one query per table, ordered by server_seq.
 
 create sequence if not exists sync_seq;
+create sequence if not exists till_receipt_code_seq;
 
 -- Every till authenticates with its own token, so one lost phone can be revoked
 -- without re-pairing the shop. Only the hash is stored.
@@ -28,9 +29,15 @@ create table if not exists devices (
   id            text primary key,
   name          text not null default 'Till',
   token_hash    text not null,
+  receipt_code  bigint not null default nextval('till_receipt_code_seq'),
   created_at    timestamptz not null default now(),
   last_seen_at  timestamptz
 );
+alter table devices add column if not exists receipt_code bigint;
+update devices set receipt_code = nextval('till_receipt_code_seq') where receipt_code is null;
+alter table devices alter column receipt_code set default nextval('till_receipt_code_seq');
+alter table devices alter column receipt_code set not null;
+create unique index if not exists devices_receipt_code_idx on devices (receipt_code);
 
 create table if not exists products (
   id          text primary key,

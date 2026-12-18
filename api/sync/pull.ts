@@ -12,7 +12,7 @@ import { BATCH_LIMIT, pull } from "../../server/sync.js";
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   try {
     if (req.method !== "GET") return send(res, 405, { error: "Use GET" });
-    await requireDevice(req);
+    const device = await requireDevice(req);
 
     const url = new URL(req.url ?? "/", "http://localhost");
     const raw = Number(url.searchParams.get("since") ?? 0);
@@ -20,7 +20,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const limit = Math.min(BATCH_LIMIT, Math.max(1, Number(url.searchParams.get("limit")) || BATCH_LIMIT));
 
     const result = await pull(since, limit);
-    send(res, 200, result);
+    send(res, 200, { ...result, receiptCode: device.receiptCode });
   } catch (error) {
     fail(res, error);
   }

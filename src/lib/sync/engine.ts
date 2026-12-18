@@ -301,6 +301,9 @@ async function pullAll(token: string, options: ApplyOptions = {}) {
 
   for (let page = 0; page < 20; page += 1) {
     const result = await pullApi(token, cursor);
+    if (result.receiptCode && (await getState())?.receiptCode !== result.receiptCode) {
+      await setState({ receiptCode: result.receiptCode });
+    }
     const done = await applyRemote(result.changes, options);
     counts.applied += done.applied;
     counts.removed += done.removed;
@@ -330,6 +333,7 @@ export type SyncPhase = "unpaired" | "idle" | "syncing" | "offline" | "error";
 export interface SyncStatus {
   phase: SyncPhase;
   deviceId: string | null;
+  receiptCode: string | null;
   lastSyncAt: number | null;
   error: string | null;
   pending: number;
@@ -369,7 +373,7 @@ export async function unpair(): Promise<void> {
 }
 
 const listeners = new Set<() => void>();
-let cachedStatus: SyncStatus = { phase: "unpaired", deviceId: null, lastSyncAt: null, error: null, pending: 0 };
+let cachedStatus: SyncStatus = { phase: "unpaired", deviceId: null, receiptCode: null, lastSyncAt: null, error: null, pending: 0 };
 /** Kept beside the stored state, because neither is written down. */
 let syncing = false;
 let offline = false;
@@ -394,6 +398,7 @@ async function notify(): Promise<void> {
   cachedStatus = {
     phase: !paired ? "unpaired" : syncing ? "syncing" : offline ? "offline" : state?.lastError ? "error" : "idle",
     deviceId: state?.deviceId || null,
+    receiptCode: state?.receiptCode || null,
     lastSyncAt: state?.lastSyncAt ?? null,
     error: state?.lastError ?? null,
     pending: await pendingCount(),
@@ -460,9 +465,9 @@ async function runSync(): Promise<SyncSummary> {
 export async function enrollTill(code: string, name: string, options: { adopt?: boolean } = {}): Promise<SyncSummary> {
   const trimmed = code.trim();
   if (!trimmed) throw new SyncError("Type the shop's setup code first");
-  const { deviceId, token } = await enrollApi(trimmed, name.trim() || "Till");
+  const { deviceId, token, receiptCode } = await enrollApi(trimmed, name.trim() || "Till");
   offline = false;
-  await setState({ deviceId, token, cursor: 0, lastError: null, lastSyncAt: null });
+  await setState({ deviceId, token, receiptCode, cursor: 0, lastError: null, lastSyncAt: null });
 
   if (options.adopt) {
     const { seen } = await pullAll(token, { force: true });

@@ -147,6 +147,8 @@ export interface SyncState {
   /** The highest server_seq this till has seen. */
   cursor: number;
   deviceId: string;
+  /** Unique series label assigned by the shop's server. */
+  receiptCode?: string;
   token: string;
   lastSyncAt: number | null;
   lastError: string | null;

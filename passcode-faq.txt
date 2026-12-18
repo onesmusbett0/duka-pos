@@ -1,45 +1,36 @@
 ### Security & Passcode FAQ
 
-**Q: What happens if I forget my passcode hash?**
-- The passcode is stored as a salted SHA-256 hash (salt + passcode) in IndexedDB. If you forget it:
-  - You cannot recover the plaintext passcode (it's one-way hash)
-  - The only way to reset is to clear all site data (browser cache/cookies/localStorage) and set a new passcode
-  - This is by design - no server-side reset exists
+**Q: What happens if I forget my passcode?**
+- The passcode is stored as a salted SHA-256 hash in IndexedDB on this till. The original six digits cannot be recovered from it.
+- If this till has an internet connection and you know the shop setup code (the same code used to pair another till, sometimes called the store code), open the lock screen, choose "Forgot your passcode?" and then "Reset passcode with shop setup code". Enter the setup code and a new six-digit passcode.
+- The server checks the setup code, then the new passcode hash is saved only on this till. Products, sales and settings stay where they are. The setup code is never stored on the till, and the new passcode never leaves the device.
+- If you don't know the setup code or have no internet connection, the fallback is to clear all site data for the app, reopen it, set a new passcode in onboarding, and then import a backup file if you have one. Backup files do not contain the old passcode, so restoring data cannot bring the forgotten passcode back.
 
-**Q: How do I restore the passcode if I lose my device?**
+**Q: How do I restore the shop if I lose my device?**
 - If you lose your device:
-  1. Clear all browser data (cache, cookies, localStorage)
+  1. Clear all browser data (cache, cookies, localStorage) on the new device if needed
   2. Reopen the app in a fresh browser session
-  3. Complete onboarding again to set a new passcode
-  - No backup file contains your actual passcode - only the hash would be restored
+  3. Complete onboarding to set a new passcode
+  4. Pair with the shop setup code, or import a backup file to bring the shop's data back
+- No backup file contains your actual passcode or its hash, so a restore keeps the new device's own passcode.
 
 **Q: Is this secure against hackers or reverse engineering?**
-- **Yes, this is very secure** by design:
-  - Passcode never leaves the device (local-only storage in IndexedDB)
-  - Never synced to the shop's server (Settings → Online payments never touches it)
-  - Never in backups (backup files exclude passcode fields)
-  - Stored as salted SHA-256 hash - not plaintext, not reversible
-  - Even if someone gets your device dump, they still need the original passcode to brute-force it
-  - The salt is unique per device and not stored with the hash
-
-**Q: Can this be reverse engineered?**
-- The passcode storage is extremely resistant to reverse engineering:
-  - It's stored as a simple string in IndexedDB (not even encrypted)
-  - But the salted hash means even if someone extracts the hash value, they still need:
-    - The original passcode (6 digits)
-    - The exact salt value
-    - And must brute-force 10^6 possibilities (1 million combinations)
-  - Without the actual device and its storage context, reverse engineering is practically impossible
+- The passcode never leaves the device (local-only storage in IndexedDB).
+- It is never synced to the shop's server (Settings -> Online payments never touches it).
+- It is not included in backup files.
+- It is stored as a salted SHA-256 hash, not plaintext. However, a six-digit code has only one million possibilities, and SHA-256 is not a slow password-hashing function, so someone with a copy of IndexedDB can try guesses offline.
+- The shop records themselves are not encrypted at rest. The passcode is a screen lock, not a boundary against someone who can inspect or copy this browser profile.
+- The salt is random per passcode and is stored beside the hash in IndexedDB. It prevents precomputed hash reuse but does not prevent offline guesses.
+- The shop setup code used for recovery lives only in the deployment's environment. It is never stored on the till or in the database.
 
 **Q: What if someone steals my device?**
-- They can access the app locally, but:
-  - They need your physical device to enter the passcode
-  - The app locks after failed attempts (shakes on wrong codes)
-  - No remote access to your device's IndexedDB
-  - No way to extract the hash without physical access to the device
+- The passcode screen is a basic UI barrier; it does not encrypt local records. Anyone able to access the browser profile or its IndexedDB may be able to read the shop data and attempt offline passcode guesses.
+- Use a separate protected operating-system account, device encryption, and screen lock. Keep regular backups.
+- Reset with the shop setup code requires knowing that code and being online. Keep the setup code private.
 
 **Q: Is there any way to reset the passcode remotely?**
-- No. This is by design. The app is "local-first" with no server-side passcode management.
-- If you lose access, you must clear all site data and reset locally.
-  - In Chrome: Settings → Privacy → Clear browsing data → "All time" → check "Cookies and other site data", "Cached images and files", and "Site settings" → Clear data
+- No one can reset or read the passcode from the server. The server only checks the shop setup code when the owner enters it on the locked till.
+- If you have the shop setup code, reset it on the till from the lock screen while online.
+- If you do not have the setup code, the only way back in is to clear this browser's site data and set up the till again.
+  - In Chrome: Settings -> Privacy -> Clear browsing data -> "All time" -> check "Cookies and other site data", "Cached images and files", and "Site settings" -> Clear data
   - Then reopen the app and set a new passcode

@@ -7,6 +7,7 @@ import { EASE, stagger } from "../lib/motion";
 import { kes } from "../lib/money";
 import { hashPasscode, uid, verifyPasscode, type SaleWithItems } from "../lib/db";
 import { expensesRepo, exportBackup, importBackup, resetDemoData } from "../lib/repositories";
+import { buildSalesWorkbook } from "../lib/reportExport";
 import { uploadCloudBackup } from "../lib/backup";
 import { beep, connectPrinter, directPrinter, hardwareSupport, receiptText } from "../lib/hardware";
 import { downloadReceiptPdf } from "../lib/receiptPdf";
@@ -164,24 +165,26 @@ export function Reports({ ctx }: { ctx: AppCtx }) {
   const expectedCash = ctx.sales.filter((s) => s.createdAt >= dayStart(0).getTime())
     .reduce((a, s) => a + (s.payment === "Cash" ? s.total : s.cashPart ?? 0), 0);
 
-  function exportCsv() {
-    const rows = [["Receipt", "Date", "Time", "Items", "Subtotal", "Discount", "VAT included", "Total", "Paid by", "M-Pesa code"],
-      ...period.map((s) => [s.receiptNo, new Date(s.createdAt).toISOString().slice(0, 10),
-        new Date(s.createdAt).toLocaleTimeString("en-KE"), s.items.map((i) => `${i.qty} x ${i.name}`).join("; "),
-        s.subtotal, s.discount, s.vatIncluded, s.total, s.payment, s.mpesaCode ?? ""])];
-    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = `duka-sales-${range}.csv`; a.click();
-    URL.revokeObjectURL(url);
-    ctx.toast("CSV saved. Excel and Sheets will both open it.", { tone: "success" });
+  async function exportExcel() {
+    try {
+      const workbook = await buildSalesWorkbook(period, range);
+      const url = URL.createObjectURL(new Blob([workbook], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }));
+      const a = document.createElement("a");
+      a.href = url; a.download = `duka-sales-${range}.xlsx`; a.click();
+      URL.revokeObjectURL(url);
+      ctx.toast("Excel report saved.", { tone: "success" });
+    } catch (error) {
+      ctx.toast("Couldn't export the Excel report.", { detail: (error as Error).message });
+    }
   }
 
   return (
     <div className="mx-auto w-full max-w-[1320px] px-5 pb-28 pt-7 sm:px-8 lg:pb-16">
       <PageHead title="Reports" helper="The simple numbers, in plain words."
         action={<>
-          <Secondary onClick={exportCsv}><Download size={17} /> Export CSV</Secondary>
+          <Secondary onClick={exportExcel}><Download size={17} /> Export Excel</Secondary>
           <Primary onClick={() => { setCounted(""); setClosing(true); }}>Close the day</Primary>
         </>} />
 
@@ -431,6 +434,7 @@ function SyncPanel({ ctx }: { ctx: AppCtx }) {
               {sync_.lastSyncAt ? `Last shared ${timeAgo(sync_.lastSyncAt)}.` : "Waiting for first sync."}
               {waiting > 0 ? ` ${waiting} ${waiting === 1 ? "change" : "changes"} waiting.` : ""}
             </p>
+            {sync_.receiptCode && <p className="mt-2 text-sm text-muted">Receipt series: MM-{sync_.receiptCode}</p>}
             {sync_.error && <p className="mt-2 text-sm font-medium text-danger">{sync_.error}</p>}
             <div className="mt-5 flex flex-wrap gap-3">
               <Primary disabled={busy} onClick={now}><RefreshCw size={17} /> {busy ? "Working..." : "Sync now"}</Primary>
@@ -791,10 +795,45 @@ export function SettingsScreen({ ctx }: { ctx: AppCtx }) {
   const [form, setForm] = useState({ shopName: s.shopName, owner: s.owner, location: s.location, phone: s.phone, till: s.till, kraPin: s.kraPin, receiptMessage: s.receiptMessage, scannerPrefix: s.scannerPrefix, scannerSuffix: s.scannerSuffix });
   const [scanTest, setScanTest] = useState<ScanEvent | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [cloudBackupOpen, setCloudBackupOpen] = useState(false);
+  const [backupSetupCode, setBackupSetupCode] = useState("");
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupNote, setBackupNote] = useState("");
   const [pin, setPin] = useState({ current: "", next: "", again: "", note: "" });
   const importInput = useRef<HTMLInputElement>(null);
   const support = hardwareSupport();
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value });
+
+  function closeCloudBackup() {
+    if (backupBusy) return;
+    setCloudBackupOpen(false);
+    setBackupSetupCode("");
+    setBackupNote("");
+  }
+
+  async function submitCloudBackup(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (backupBusy) return;
+    if (!backupSetupCode.trim()) {
+      setBackupNote("Enter the shop setup code to continue.");
+      return;
+    }
+
+    setBackupBusy(true);
+    setBackupNote("");
+    try {
+      const state = await (await import("../lib/sync/engine")).getState();
+      if (!state?.token) throw new Error("This till is not paired with the shop yet.");
+      const url = await uploadCloudBackup(backupSetupCode.trim());
+      setBackupSetupCode("");
+      setCloudBackupOpen(false);
+      ctx.toast("Cloud backup saved.", { tone: "success", detail: url });
+    } catch (error) {
+      setBackupNote((error as Error).message);
+    } finally {
+      setBackupBusy(false);
+    }
+  }
 
   useBarcodeScanner((scan) => { setScanTest(scan); beep(s.beep); },
     { enabled: panel === "hardware", prefix: s.scannerPrefix, suffix: s.scannerSuffix });
@@ -1005,12 +1044,9 @@ Products, sales and stock live in this browser, so Duka works without internet. 
                   <Download size={17} /> Export backup (JSON)
                 </Primary>
                 <Primary onClick={async () => {
-                  try {
-                    const state = await (await import("../lib/sync/engine")).getState();
-                    if (!state?.token) { ctx.toast("This till is not paired with a shop yet."); return; }
-                    const url = await uploadCloudBackup(state.deviceId);
-                    ctx.toast("Cloud backup saved. You can restore from this on a new device.", { tone: "success", detail: url });
-                  } catch (err) { ctx.toast((err as Error).message); }
+                  setBackupSetupCode("");
+                  setBackupNote("");
+                  setCloudBackupOpen(true);
                 }}>
                   <Cloudy size={17} /> Upload to cloud
                 </Primary>
@@ -1062,7 +1098,7 @@ Products, sales and stock live in this browser, so Duka works without internet. 
                 </Row>
               </div>
               <h3 className="mt-10 font-semibold">Change your passcode</h3>
-              <p className="mt-1.5 text-[15px] leading-6 text-muted">Six digits, kept only as a salted hash on this device. It never travels to the shop's shared copy, so even a stolen database dump cannot be attacked offline.</p>
+              <p className="mt-1.5 text-[15px] leading-6 text-muted">The six-digit passcode is a screen lock, not encryption. Shop data in this browser is not encrypted at rest, and someone with access to this browser profile may be able to read it.</p>
               <div className="mt-6 max-w-[280px] space-y-4">
                 {([["current", "Current passcode"], ["next", "New passcode"], ["again", "New passcode again"]] as const).map(([key, label]) => (
                   <div key={key}>
@@ -1087,10 +1123,54 @@ Products, sales and stock live in this browser, so Duka works without internet. 
                 }}>Change passcode</Primary>
                 <Secondary onClick={ctx.lock}><Lock size={16} /> Lock the shop</Secondary>
               </div>
+              <p className="mt-8 text-sm leading-6 text-muted">
+                Forgot your passcode? Choose “Forgot your passcode?” on the lock screen and enter the shop setup code.
+                It is checked online once and is never stored on this till.
+              </p>
             </div>
           )}
         </motion.section>
       </div>
+      {cloudBackupOpen && (
+        <Modal onClose={closeCloudBackup} label="Upload encrypted cloud backup">
+          <form onSubmit={submitCloudBackup} className="p-6 sm:p-8">
+            <div className="flex items-start gap-4">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-surface text-accent">
+                <Cloudy size={22} />
+              </span>
+              <div>
+                <h2 className="text-[20px] font-semibold">Upload a cloud backup</h2>
+                <p className="mt-1.5 text-sm leading-6 text-muted">
+                  Enter the shop setup code. Duka encrypts the backup with it before uploading.
+                </p>
+              </div>
+            </div>
+            <div className="mt-6">
+              <label className={labelCls} htmlFor="cloud-backup-setup-code">Shop setup code</label>
+              <input
+                id="cloud-backup-setup-code"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus
+                value={backupSetupCode}
+                onChange={(event) => { setBackupSetupCode(event.target.value); setBackupNote(""); }}
+                placeholder="Enter the code used to pair a till"
+                className={`${inputCls} font-mono`}
+              />
+            </div>
+            <p className="mt-3 min-h-5 text-sm font-medium text-danger" role="alert">{backupNote}</p>
+            <div className="mt-5 flex gap-3">
+              <Secondary type="button" className="flex-1" disabled={backupBusy} onClick={closeCloudBackup}>
+                Cancel
+              </Secondary>
+              <Primary type="submit" className="flex-1" disabled={backupBusy || !backupSetupCode.trim()}>
+                <Cloudy size={17} /> {backupBusy ? "Uploading..." : "Encrypt and upload"}
+              </Primary>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }

@@ -48,6 +48,7 @@ function product(overrides: Partial<Product> = {}): Product {
 }
 
 const created: string[] = [];
+const receiptCodes: string[] = [];
 
 describe.skipIf(!enabled)("two tills and one shop", () => {
   beforeAll(() => {
@@ -75,11 +76,16 @@ describe.skipIf(!enabled)("two tills and one shop", () => {
     const state = await db.syncState.get("sync");
     expect(state?.deviceId).toBeTruthy();
     expect(state?.token).toHaveLength(64);
+    expect(state?.receiptCode).toMatch(/^[A-Z]+$/);
+    receiptCodes.push(state!.receiptCode!);
   }, TIMEOUT);
 
   it("shows the second counter the shop's data when it joins", async () => {
     await freshTill();
     await enrollTill(setupCode, "E2E Counter two", { adopt: true });
+    const state = await db.syncState.get("sync");
+    expect(state?.receiptCode).toMatch(/^[A-Z]+$/);
+    expect(receiptCodes).not.toContain(state?.receiptCode);
 
     // Whatever the first counter pushed is now on this one, from the shop.
     const mine = (await db.products.toArray()).find((p) => p.name === "E2E First counter");

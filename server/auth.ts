@@ -14,6 +14,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { db } from "./db.js";
+import { receiptCodeFromSequence } from "../shared/receiptCode.js";
 
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
@@ -21,6 +22,7 @@ export const hashToken = (token: string) =>
 export interface Device {
   id: string;
   name: string;
+  receiptCode: string;
 }
 
 export class Unauthorized extends Error {}
@@ -33,14 +35,15 @@ export async function requireDevice(req: IncomingMessage): Promise<Device> {
 
   const sql = db();
   const rows = (await sql`
-    select id, name from devices where token_hash = ${hashToken(token)}
-  `) as Device[];
-  const device = rows[0];
-  if (!device) throw new Unauthorized("Unknown device token");
+    select id, name, receipt_code::text as receipt_code
+    from devices where token_hash = ${hashToken(token)}
+  `) as { id: string; name: string; receipt_code: string }[];
+  const row = rows[0];
+  if (!row) throw new Unauthorized("Unknown device token");
 
   // Cheap liveness signal: the shop can see which tills still check in.
-  await sql`update devices set last_seen_at = now() where id = ${device.id}`;
-  return device;
+  await sql`update devices set last_seen_at = now() where id = ${row.id}`;
+  return { id: row.id, name: row.name, receiptCode: receiptCodeFromSequence(row.receipt_code) };
 }
 
 /** Compares two secrets without leaking how far the match got. */
@@ -51,7 +54,7 @@ function sameSecret(a: string, b: string) {
 }
 
 /** Turns the shop's setup code into a device row, once. */
-export async function enroll(name: string, code: string): Promise<{ id: string; token: string }> {
+export async function enroll(name: string, code: string): Promise<{ id: string; token: string; receiptCode: string }> {
   const expected = process.env.SHOP_SETUP_CODE;
   if (!expected) throw new Unauthorized("This deployment has no setup code, so enrolment is closed");
   if (!code || !sameSecret(code, expected)) throw new Unauthorized("Wrong setup code");
@@ -59,10 +62,27 @@ export async function enroll(name: string, code: string): Promise<{ id: string; 
   const token = randomBytes(32).toString("hex");
   const id = crypto.randomUUID();
   const sql = db();
-  await sql`
+  const rows = (await sql`
     insert into devices (id, name, token_hash) values (${id}, ${name || "Till"}, ${hashToken(token)})
-  `;
-  return { id, token };
+    returning receipt_code::text as receipt_code
+  `) as { receipt_code: string }[];
+  const receiptCode = rows[0]?.receipt_code;
+  if (!receiptCode) throw new Error("Could not assign a receipt code to this till.");
+  return { id, token, receiptCode: receiptCodeFromSequence(receiptCode) };
+}
+
+/**
+ * Checks the shop's setup code from the request header. Used by passcode
+ * recovery: the till has no passcode reset secret of its own, so the owner
+ * proves they know the shop's setup code online before the local passcode is
+ * replaced. The code is never stored on the till or in the database.
+ */
+export async function requireSetupCode(req: IncomingMessage): Promise<void> {
+  const header = req.headers["x-shop-setup-code"];
+  const supplied = String(Array.isArray(header) ? header[0] : header ?? "");
+  const expected = process.env.SHOP_SETUP_CODE;
+  if (!expected) throw new Unauthorized("This deployment has no shop setup code, so passcode reset is closed.");
+  if (!supplied || !sameSecret(supplied, expected)) throw new Unauthorized("That shop setup code isn't right.");
 }
 
 /**

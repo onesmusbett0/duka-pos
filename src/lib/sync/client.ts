@@ -14,6 +14,7 @@ export interface PullResult {
   cursor: number;
   more: boolean;
   changes: SyncChanges;
+  receiptCode: string;
 }
 
 export interface PushResult {
@@ -48,7 +49,7 @@ async function call<T>(path: string, init: RequestInit): Promise<T> {
 }
 
 export function enroll(code: string, name: string) {
-  return call<{ deviceId: string; token: string }>("/api/devices/enroll", {
+  return call<{ deviceId: string; token: string; receiptCode: string }>("/api/devices/enroll", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ code, name }),

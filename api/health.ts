@@ -25,17 +25,25 @@ export default async function handler(_req: IncomingMessage, res: ServerResponse
     `) as { table_name: string }[];
 
     const tables = rows.map((row) => row.table_name).filter((name) => name !== "sync_seq");
+    const deviceColumns = (await sql`
+      select column_name from information_schema.columns
+      where table_schema = 'public' and table_name = 'devices'
+    `) as { column_name: string }[];
     const expected = [
       "devices", "expenses", "mpesa_charges", "payment_credentials",
       "products", "sale_items", "sales", "settings", "stock_movements",
     ];
+    const missing = expected.filter((name) => !tables.includes(name));
+    if (!deviceColumns.some((column) => column.column_name === "receipt_code")) {
+      missing.push("devices.receipt_code");
+    }
     const daraja = await darajaStatus();
 
     send(res, 200, {
-      ok: expected.every((name) => tables.includes(name)),
+      ok: missing.length === 0,
       database: "connected",
       tables,
-      missing: expected.filter((name) => !tables.includes(name)),
+      missing,
       // Booleans only: a health check must not echo credentials. The payment
       // mode is not a secret - it only says whether charges are test or live.
       env: {

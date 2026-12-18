@@ -163,6 +163,8 @@ export async function readShop(): Promise<ShopContents> {
 
 /* ---------------- Backup: one JSON file, the whole shop ---------------- */
 
+type BackupSettings = Omit<Settings, "passcodeHash" | "passcodeSalt">;
+
 interface BackupFile {
   app: "duka";
   version: 1;
@@ -170,7 +172,12 @@ interface BackupFile {
   products: Omit<Product, "imageBlob">[];
   sales: Sale[];
   saleItems: SaleItem[];
-  settings: Settings[];
+  settings: BackupSettings[];
+}
+
+/** The lock stays on this till: backups never carry the passcode hash or salt. */
+export function settingsForBackup(settings: Settings[]): BackupSettings[] {
+  return settings.map(({ passcodeHash: _hash, passcodeSalt: _salt, ...rest }) => rest);
 }
 
 export async function exportBackup(): Promise<void> {
@@ -183,7 +190,7 @@ export async function exportBackup(): Promise<void> {
     exportedAt: new Date().toISOString(),
     // Photo blobs don't belong in JSON; the letter tile covers them on restore.
     products: products.map(({ imageBlob: _blob, ...rest }) => rest),
-    sales, saleItems, settings,
+    sales, saleItems, settings: settingsForBackup(settings),
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
   const a = document.createElement("a");
@@ -199,7 +206,7 @@ export async function exportBackup(): Promise<void> {
 }
 
 export async function importBackup(file: File): Promise<void> {
-  const parsed = JSON.parse(await file.text()) as BackupFile;
+  const parsed = JSON.parse(await file.text()) as BackupFile & { settings?: Partial<Settings>[] };
   if (parsed.app !== "duka" || !Array.isArray(parsed.products)) {
     throw new Error("That file doesn't look like a Duka backup.");
   }
@@ -208,7 +215,18 @@ export async function importBackup(file: File): Promise<void> {
     await db.products.bulkAdd(parsed.products as Product[]);
     await db.sales.bulkAdd(parsed.sales);
     await db.saleItems.bulkAdd(parsed.saleItems);
-    if (parsed.settings?.[0]) await db.settings.put(parsed.settings[0]);
+    if (parsed.settings?.[0]) {
+      // Older backups may carry passcode fields. Restoring data must not bring
+      // back a forgotten passcode, so this till keeps its own lock.
+      const local = await db.settings.get("shop");
+      const incoming = parsed.settings[0];
+      await db.settings.put({
+        ...incoming,
+        id: "shop",
+        passcodeHash: local?.passcodeHash ?? "",
+        passcodeSalt: local?.passcodeSalt ?? "",
+      } as Settings);
+    }
   });
   // A restore is an explicit request for this shop to look like the file, so
   // the whole thing is offered to the shared database rather than left local.

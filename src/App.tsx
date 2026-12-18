@@ -7,6 +7,7 @@ import {
 import { EASE, fadeRise } from "./lib/motion";
 import { hashPasscode, verifyPasscode, type Expense, type Product, type SaleWithItems, type Settings } from "./lib/db";
 import { readShop, settingsRepo } from "./lib/repositories";
+import { verifyShopSetupCode } from "./lib/recovery";
 import { beep, hardwareSupport } from "./lib/hardware";
 import { startAutoSync, status, subscribe } from "./lib/sync/engine";
 import { timeAgo } from "./lib/timeAgo";
@@ -80,10 +81,20 @@ function AuthFrame({ children, note }: { children: React.ReactNode; note: string
   );
 }
 
-function Unlock({ settings, onUnlock }: { settings: Settings; onUnlock: () => void }) {
+function Unlock({ settings, onUnlock, onResetPasscode }: {
+  settings: Settings;
+  onUnlock: () => void;
+  onResetPasscode: (patch: Pick<Settings, "passcodeHash" | "passcodeSalt">) => Promise<void>;
+}) {
   const [code, setCode] = useState("");
   const [shakes, setShakes] = useState(0);
   const [forgot, setForgot] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [setupCode, setSetupCode] = useState("");
+  const [nextCode, setNextCode] = useState("");
+  const [confirmCode, setConfirmCode] = useState("");
+  const [resetNote, setResetNote] = useState("");
+  const [checking, setChecking] = useState(false);
   const demo = localStorage.getItem("duka-demo-passcode");
 
   useEffect(() => {
@@ -94,38 +105,118 @@ function Unlock({ settings, onUnlock }: { settings: Settings; onUnlock: () => vo
     })();
   }, [code, settings, onUnlock]);
 
+  async function resetPasscode(e: React.FormEvent) {
+    e.preventDefault();
+    if (checking) return;
+    if (!setupCode.trim()) { setResetNote("Type the shop setup code first."); return; }
+    if (nextCode.length !== 6) { setResetNote("The new passcode needs six digits."); return; }
+    if (nextCode !== confirmCode) { setResetNote("The two new passcodes don't match."); return; }
+
+    setChecking(true);
+    setResetNote("");
+    try {
+      await verifyShopSetupCode(setupCode);
+      const { hash, salt } = await hashPasscode(nextCode);
+      await onResetPasscode({ passcodeHash: hash, passcodeSalt: salt });
+      setSetupCode("");
+      setNextCode("");
+      setConfirmCode("");
+      onUnlock();
+    } catch (error) {
+      setResetNote((error as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  function leaveRecovery() {
+    setRecovering(false);
+    setResetNote("");
+    setSetupCode("");
+    setNextCode("");
+    setConfirmCode("");
+  }
+
   return (
     <AuthFrame note="Everything's on this device, so the shop works even when the internet doesn't.">
-      <div className="mx-auto w-full max-w-[360px] text-center">
-        <span className="flex justify-center"><Logo size={58} /></span>
-        <h1 className="mt-5 text-[32px] font-bold leading-10 tracking-[-0.01em]">Welcome back, {settings.owner}</h1>
-        <p className="mt-1.5 text-muted">{settings.shopName} · {settings.location}</p>
-        <div className="mt-9">
-          <PasscodePad value={code} onChange={setCode} shakes={shakes} />
+      {recovering ? (
+        <div className="mx-auto w-full max-w-[360px]">
+          <span className="flex justify-center"><Logo size={58} /></span>
+          <h1 className="mt-5 text-center text-[32px] font-bold leading-10 tracking-[-0.01em]">Reset passcode</h1>
+          <p className="mt-1.5 text-center text-muted">{settings.shopName}</p>
+          <p className="mt-5 text-sm leading-6 text-muted">
+            Enter the shop setup code you use to pair another till, then choose a new six-digit passcode.
+            We check the code with the shop's server once; your products and sales stay on this device.
+          </p>
+          <form className="mt-6 space-y-4" onSubmit={resetPasscode}>
+            <div>
+              <label className={labelCls} htmlFor="reset-setup-code">Shop setup code</label>
+              <input id="reset-setup-code" type="password" autoComplete="off" spellCheck={false} value={setupCode}
+                onChange={(e) => { setSetupCode(e.target.value); setResetNote(""); }}
+                placeholder="Sometimes called the store code" className={`${inputCls} font-mono`} autoFocus />
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="reset-new">New passcode</label>
+              <input id="reset-new" type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={nextCode}
+                onChange={(e) => { setNextCode(e.target.value.replace(/[^\d]/g, "").slice(0, 6)); setResetNote(""); }}
+                className={`${inputCls} tnum tracking-[0.4em]`} />
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="reset-again">New passcode again</label>
+              <input id="reset-again" type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={confirmCode}
+                onChange={(e) => { setConfirmCode(e.target.value.replace(/[^\d]/g, "").slice(0, 6)); setResetNote(""); }}
+                className={`${inputCls} tnum tracking-[0.4em]`} />
+            </div>
+            <p className="min-h-6 text-sm font-medium text-danger" role="alert">{resetNote}</p>
+            <div className="flex gap-3">
+              <Secondary type="button" disabled={checking} onClick={leaveRecovery}>Back</Secondary>
+              <Primary type="submit" className="flex-1" disabled={checking}>
+                {checking ? "Checking..." : "Reset passcode"}
+              </Primary>
+            </div>
+          </form>
         </div>
-        <p className="mt-6 h-6 text-sm" aria-live="polite">
-          {shakes > 0 && code.length === 0
-            ? <span className="font-medium text-danger">That passcode isn't right. Try again.</span>
-            : demo ? <span className="text-muted">Demo passcode: <button className="font-mono font-semibold text-accent" onClick={() => setCode(demo)}>{demo}</button> - tap it to walk in.</span>
-            : <span className="text-muted">Your six digits, and we're open.</span>}
-        </p>
-        <button onClick={() => setForgot(!forgot)} aria-expanded={forgot}
-          className="mt-2 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline">
-          Forgot your passcode?
-        </button>
-        <AnimatePresence initial={false}>
-          {forgot && (
-            <motion.p initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
-              className="overflow-hidden text-left text-sm leading-6 text-muted">
-              <span className="mt-4 block rounded-xl bg-surface p-4">
-                There's no server holding a spare key, so we can't email you a reset link. Resetting Duka clears
-                everything stored in this browser - unless you have a backup file, which you can import to bring the
-                shop back exactly as it was. If you made one, keep it close.
-              </span>
-            </motion.p>
-          )}
-        </AnimatePresence>
-      </div>
+      ) : (
+        <div className="mx-auto w-full max-w-[360px] text-center">
+          <span className="flex justify-center"><Logo size={58} /></span>
+          <h1 className="mt-5 text-[32px] font-bold leading-10 tracking-[-0.01em]">Welcome back, {settings.owner}</h1>
+          <p className="mt-1.5 text-muted">{settings.shopName} · {settings.location}</p>
+          <div className="mt-9">
+            <PasscodePad value={code} onChange={setCode} shakes={shakes} />
+          </div>
+          <p className="mt-6 h-6 text-sm" aria-live="polite">
+            {shakes > 0 && code.length === 0
+              ? <span className="font-medium text-danger">That passcode isn't right. Try again.</span>
+              : demo ? <span className="text-muted">Demo passcode: <button className="font-mono font-semibold text-accent" onClick={() => setCode(demo)}>{demo}</button> - tap it to walk in.</span>
+              : <span className="text-muted">Your six digits, and we're open.</span>}
+          </p>
+          <button onClick={() => setForgot(!forgot)} aria-expanded={forgot}
+            className="mt-2 text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline">
+            Forgot your passcode?
+          </button>
+          <AnimatePresence initial={false}>
+            {forgot && (
+              <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                className="overflow-hidden text-left text-sm leading-6 text-muted">
+                <div className="mt-4 rounded-xl bg-surface p-4">
+                  <p>
+                    The shop setup code can reset the passcode without deleting the data. The passcode is only a
+                    screen lock: shop records in this browser are not encrypted.
+                  </p>
+                  <button type="button" onClick={() => setRecovering(true)}
+                    className="mt-3 font-semibold text-accent hover:text-accent-hover">
+                    Reset passcode with shop setup code
+                  </button>
+                  <p className="mt-3">
+                    Without the code or an internet connection, resetting means clearing this browser's data - keep a
+                    backup file close if you do.
+                  </p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
     </AuthFrame>
   );
 }
@@ -368,7 +459,7 @@ export default function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<SaleWithItems[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [unlocked, setUnlocked] = useState(() => sessionStorage.getItem("duka-unlocked") === "yes");
+  const [unlocked, setUnlocked] = useState(false);
   const [screen, setScreen] = useState<Screen>("sell");
   const [drawer, setDrawer] = useState<DrawerState | null>(null);
   const [camera, setCamera] = useState<CameraState | null>(null);
@@ -510,13 +601,22 @@ export default function App() {
   if (!settings.setupDone) {
     return <Setup onDone={async (patch) => {
       await saveSettings(patch);
-      sessionStorage.setItem("duka-unlocked", "yes");
       setUnlocked(true);
       toast(`Karibu, ${patch.owner ?? settings.owner}. The shelves are stocked.`, { tone: "success" });
     }} />;
   }
   if (!unlocked) {
-    return <Unlock settings={settings} onUnlock={() => { sessionStorage.setItem("duka-unlocked", "yes"); setUnlocked(true); }} />;
+    return (
+      <Unlock
+        settings={settings}
+        onUnlock={() => setUnlocked(true)}
+        onResetPasscode={async (patch) => {
+          await saveSettings(patch);
+          localStorage.removeItem("duka-demo-passcode");
+          toast("Passcode reset. Welcome back.", { tone: "success" });
+        }}
+      />
+    );
   }
 
   const ctx: AppCtx = {
@@ -525,7 +625,7 @@ export default function App() {
     openDrawer: setDrawer, openCamera: setCamera,
     openPayment: () => setPaying(true),
     highlightId,
-    lock: () => { sessionStorage.removeItem("duka-unlocked"); setUnlocked(false); },
+    lock: () => setUnlocked(false),
     handleScannedCode,
   };
 
@@ -598,6 +698,12 @@ export default function App() {
             </span>
             <button onClick={ctx.lock} aria-label="Lock the shop" title="Lock the shop"
               className="hidden h-9 w-9 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink xl:grid"><Lock size={16} /></button>
+          </div>
+          <div className="mt-3 hidden border-t border-line pt-3 text-center xl:block">
+            <a href="https://zetustack.co.ke" target="_blank" rel="noopener noreferrer"
+              className="text-[11px] leading-4 text-muted underline-offset-2 hover:text-accent hover:underline">
+              Powered by Zetustack
+            </a>
           </div>
         </div>
       </aside>

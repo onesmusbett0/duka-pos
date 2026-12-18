@@ -43,7 +43,7 @@ export async function buildBackupObject(): Promise<BackupFile> {
     products: products.map(({ imageBlob: _blob, ...rest }) => rest),
     sales,
     saleItems,
-    settings,
+    settings: settings.map(({ passcodeHash: _hash, passcodeSalt: _salt, ...rest }) => rest),
   };
 }
 
